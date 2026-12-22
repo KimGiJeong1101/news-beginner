@@ -35,6 +35,35 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(second["title"], "금리 동결")
 
     @patch("make_news.fetch_xml")
+    def test_other_outlets(self, fetch):
+        # 묶음 속 다른 언론사 기사를 담고, 이 기사 자신(같은 제목)은 뺀다. &amp; 같은 문자는 되살린다.
+        description = (
+            '<ol><li><a href="https://e.org/1" target="_blank">금리 동결</a>&nbsp;<font color="#6f6f6f">가신문</font></li>'
+            '<li><a href="https://e.org/2" target="_blank">금리 &amp; 환율</a>&nbsp;<font color="#6f6f6f">나일보</font></li></ol>'
+        )
+        item = ET.Element("item")
+        ET.SubElement(item, "title").text = "금리 동결 - 가신문"
+        ET.SubElement(item, "source").text = "가신문"
+        ET.SubElement(item, "description").text = description
+        rss = ET.Element("rss")
+        ET.SubElement(rss, "channel").append(item)
+        fetch.return_value = rss
+        (news,) = make_news.load_top_news()
+        self.assertEqual(news["others"], [{"title": "금리 & 환율", "source": "나일보", "url": "https://e.org/2"}])
+
+    def test_render_others(self):
+        # 다른 언론사 제목도 이스케이프하고, 웹 주소가 아니면 링크를 만들지 않는다. 없으면 아무것도 만들지 않는다.
+        pattern = make_news.build_term_pattern({"x": "y"})
+        others = [{"title": "<a>", "source": "가&나", "url": "javascript:alert(1)"}]
+        opened = make_news.render_others(others, {}, pattern, True)
+        self.assertIn('<details class="others" open>', opened)
+        self.assertIn("&lt;a&gt;", opened)
+        self.assertIn("가&amp;나", opened)
+        self.assertNotIn("javascript", opened)
+        self.assertIn('<details class="others">', make_news.render_others(others, {}, pattern, False))
+        self.assertEqual(make_news.render_others([], {}, pattern, True), "")
+
+    @patch("make_news.fetch_xml")
     def test_trends(self, fetch):
         fetch.return_value = ET.parse(SAMPLES / "trends.xml")
         first, second = make_news.load_trends()
@@ -115,8 +144,8 @@ class NewsTests(unittest.TestCase):
     def test_render_top_news_outlet_count(self):
         # 언론사 수는 5곳보다 적을 때만 보여준다(5곳은 거의 모든 기사라 정보가 없다).
         news = [
-            {"title": "a", "source": "s", "url": "", "outlet_count": 5, "time": "12/22 10:00"},
-            {"title": "b", "source": "s", "url": "", "outlet_count": 2, "time": ""},
+            {"title": "a", "source": "s", "url": "", "outlet_count": 5, "others": [], "time": "12/22 10:00"},
+            {"title": "b", "source": "s", "url": "", "outlet_count": 2, "others": [], "time": ""},
         ]
         html_text = make_news.render_top_news(news, None, {}, make_news.build_term_pattern({"x": "y"}))
         self.assertNotIn("5곳", html_text)
@@ -208,6 +237,35 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(html_text.count('data-correct="1"'), 1)
         self.assertIn('data-correct="1">c</button>', html_text)
         self.assertIn("&lt;금리&gt;", html_text)
+
+    def test_render_quiz_one_at_a_time(self):
+        # 첫 문제만 보이고, 마지막 문제에는 "다음 문제" 버튼이 없다.
+        question = {"term": "t", "choices": ["a", "b", "c"], "answer": 0}
+        blocks = make_news.render_quiz([question] * 3).split("\n")
+        self.assertEqual([block.startswith('<div class="quiz" hidden>') for block in blocks], [False, True, True])
+        self.assertEqual(["다음 문제" in block for block in blocks], [True, True, False])
+        self.assertIn("1 / 3", blocks[0])
+
+    def test_render_defs(self):
+        # 제목에 나온 단어 풀이를 펼쳐 두고, 풀이도 이스케이프한다. 단어가 없으면 빈 목록을 만들지 않는다.
+        glossary = {"금리": "이자 & 비율"}
+        pattern = make_news.build_term_pattern(glossary)
+        defs = make_news.render_defs("금리 동결", glossary, pattern)
+        self.assertIn("<li><b>금리</b> 이자 &amp; 비율</li>", defs)
+        self.assertEqual(make_news.render_defs("환율 변화", glossary, pattern), "")
+
+    def test_lead_and_rest(self):
+        # 앞의 lead개만 크게 보여주고 나머지는 "N개 더 보기" 안에 접어 둔다.
+        news = [{"title": t, "source": "s", "url": "https://e.org/" + t, "outlet_count": 5, "others": [], "time": ""} for t in "abc"]
+        html_text = make_news.render_top_news(news, None, {}, make_news.build_term_pattern({"x": "y"}), lead=1)
+        self.assertEqual(html_text.count('class="card lead"'), 1)
+        lead, rest = html_text.split('<details class="rest card">')
+        self.assertIn(">a</a>", lead)
+        self.assertIn("2개 더 보기", rest)
+        self.assertIn(">b</a>", rest)
+        self.assertIn(">c</a>", rest)
+        # 기본값은 꼭 알 것 3개라 3개뿐이면 접을 것이 없다.
+        self.assertNotIn("더 보기", make_news.render_top_news(news, None, {}, make_news.build_term_pattern({"x": "y"})))
 
     def test_archive_and_new_keywords(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(make_news, "ARCHIVE_DIR", Path(folder) / "archive"):

@@ -31,6 +31,8 @@ ATOM_NS = "{http://www.w3.org/2005/Atom}"
 
 ITEM_COUNT = 5
 SECTION_COUNT = 3
+# 첫 화면에 크게(단어 풀이까지 펼쳐) 보여줄 주요 뉴스 수. 나머지는 접어 둔다
+MUST_COUNT = 3
 SUMMARY_LINES = 2
 KST = timezone(timedelta(hours=9))
 
@@ -87,12 +89,23 @@ def load_top_news(url=TOP_NEWS_URL, count=ITEM_COUNT):
         if source and title.endswith(suffix):
             title = title[: -len(suffix)]
         # description에 같은 사건을 다룬 기사 목록(<li>)이 들어 있어, 그 수를 "다룬 언론사 수"로 쓴다
-        outlet_count = max(item.findtext("description", "").count("<li>"), 1)
+        description = item.findtext("description", "")
+        outlet_count = max(description.count("<li>"), 1)
+        # 한 언론사 제목만 보면 그 언론사의 시각만 보게 되어, 같은 묶음의 다른 언론사 제목도 담아 둔다.
+        # 묶음의 첫 기사는 보통 이 기사 자신이라 제목이 같은 것은 뺀다
+        others = [
+            {"title": html.unescape(other_title), "source": html.unescape(other_source), "url": html.unescape(other_url)}
+            for other_url, other_title, other_source in re.findall(
+                r'<li><a href="([^"]*)"[^>]*>(.*?)</a>.*?<font[^>]*>(.*?)</font></li>', description, re.S
+            )
+            if html.unescape(other_title) != title
+        ]
         news_list.append({
             "title": title,
             "source": source,
             "url": item.findtext("link", ""),
             "outlet_count": outlet_count,
+            "others": others,
             "time": to_kst_text(item.findtext("pubDate", "")),
         })
         if len(news_list) == count:
@@ -173,46 +186,101 @@ def render_title(url, title, glossary, pattern):
     return render_link(url, marked) or marked
 
 
+def render_error(error):
+    return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
+
+
+def render_rest(items_html, count):
+    """1위 말고 나머지는 접어 둔다. 한 번에 다 보여주면 관심 없는 사람에게는 양이 너무 많다.
+    접힌 목록 안의 단어를 눌러도 풀이가 보이도록 풀이 칸(.def)을 함께 둔다."""
+    return (
+        f'<details class="rest card"><summary>{count}개 더 보기</summary>'
+        f'<ul>{items_html}</ul><p class="def" hidden></p></details>'
+    )
+
+
+def render_defs(title, glossary, pattern):
+    """제목에 나온 어려운 단어의 풀이를 제목 바로 밑에 펼쳐 둔다. 누르지 않아도 읽히게 하려고."""
+    items = "".join(
+        f"<li><b>{html.escape(term)}</b> {html.escape(glossary[term])}</li>"
+        for term in find_terms([title], pattern)
+    )
+    return f'<ul class="defs">{items}</ul>' if items else ""
+
+
 def render_trends(trends, error, glossary, pattern, new_keywords):
     if error:
-        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
-    cards = []
-    for rank, trend in enumerate(trends, 1):
-        if trend["articles"]:
-            first = trend["articles"][0]
-            news_html = (
-                f'<p class="title">{render_title(first["news_url"], first["news_title"], glossary, pattern)}</p>'
-                f'<p class="meta">{html.escape(first["news_source"])}</p>'
-            )
-            others = trend["articles"][1:]
-            if others:
-                # 카드마다 기사가 3개씩 보이면 화면이 빽빽해져, 대표 기사만 보이고 나머지는 접어 둔다
-                items = "".join(
-                    f'<li>{render_title(article["news_url"], article["news_title"], glossary, pattern)}'
-                    f' <span class="meta">{html.escape(article["news_source"])}</span></li>'
-                    for article in others
-                )
-                news_html += (
-                    f'<details class="more"><summary>관련 기사 {len(others)}개 더</summary>'
-                    f'<ul>{items}</ul></details>'
-                )
-        else:
-            news_html = '<p class="meta">관련 기사 없음</p>'
+        return render_error(error)
+
+    def keyword_html(trend):
         new_badge = ' <span class="new">NEW</span>' if trend["keyword"] in new_keywords else ""
-        cards.append(
-            f'<article class="card"><p class="rank">{rank}</p><div>'
-            f'<h3>{mark_terms(trend["keyword"], glossary, pattern)}{new_badge}'
-            f' <span class="traffic">검색 {html.escape(trend["traffic"])}</span></h3>'
-            f'{news_html}<p class="def" hidden></p></div></article>'
+        return (
+            f'<span class="keyword">{mark_terms(trend["keyword"], glossary, pattern)}{new_badge}</span>'
+            f' <span class="traffic">검색 {html.escape(trend["traffic"])}</span>'
         )
-    return "\n".join(cards)
+
+    trend = trends[0]
+    if trend["articles"]:
+        article = trend["articles"][0]
+        news_html = (
+            f'<p class="title">{render_title(article["news_url"], article["news_title"], glossary, pattern)}</p>'
+            f'<p class="meta">{html.escape(article["news_source"])}</p>'
+        )
+        others = trend["articles"][1:]
+        if others:
+            # 대표 기사만 보이고 같은 키워드의 나머지 기사는 접어 둔다
+            items = "".join(
+                f'<li>{render_title(other["news_url"], other["news_title"], glossary, pattern)}'
+                f' <span class="meta">{html.escape(other["news_source"])}</span></li>'
+                for other in others
+            )
+            news_html += (
+                f'<details class="more"><summary>관련 기사 {len(others)}개 더</summary>'
+                f'<ul>{items}</ul></details>'
+            )
+    else:
+        news_html = '<p class="meta">관련 기사 없음</p>'
+    html_parts = [
+        f'<article class="card lead"><p class="rank">1</p><p class="headword">{keyword_html(trend)}</p>'
+        f'{news_html}<p class="def" hidden></p></article>'
+    ]
+
+    rest = trends[1:]
+    if rest:
+        # 나머지 키워드는 대표 기사 제목 하나만 붙여 접어 둔다
+        items = []
+        for rank, trend in enumerate(rest, 2):
+            article = trend["articles"][0] if trend["articles"] else None
+            title = (
+                f'<br>{render_title(article["news_url"], article["news_title"], glossary, pattern)}' if article else ""
+            )
+            items.append(f'<li><b>{rank}</b> {keyword_html(trend)}{title}</li>')
+        html_parts.append(render_rest("".join(items), len(rest)))
+    return "\n".join(html_parts)
 
 
-def render_top_news(news_list, error, glossary, pattern):
+def render_others(others, glossary, pattern, open_list):
+    """같은 일을 다른 언론사는 어떤 제목으로 썼는지 보여준다. 어느 언론사가 묶일지는 구글이 정하고,
+    우리는 언론사 성향을 판단하거나 표시하지 않는다. open_list가 False면 접어 둔다(분야별 카드는 양을 줄이려고)."""
+    if not others:
+        return ""
+    items = "".join(
+        f'<li>{render_title(other["url"], other["title"], glossary, pattern)}'
+        f' <span class="meta">{html.escape(other["source"])}</span></li>'
+        for other in others
+    )
+    return (
+        f'<details class="others"{" open" if open_list else ""}>'
+        f'<summary>다른 언론사는 이렇게 썼어요 ({len(others)})</summary><ul>{items}</ul></details>'
+    )
+
+
+def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_others=True):
+    """앞의 lead개는 크게, 단어 풀이와 다른 언론사 제목까지 보여주고 나머지는 접어 둔다."""
     if error:
-        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
+        return render_error(error)
     cards = []
-    for rank, news in enumerate(news_list, 1):
+    for rank, news in enumerate(news_list[:lead], 1):
         meta = [html.escape(news["source"])]
         # 구글은 묶음 기사를 최대 5개까지만 줘서 5곳이면 정확한 수를 모르고, 거의 모든 기사가 5곳이라
         # 늘 같은 문구만 반복된다. 그래서 5곳보다 적을 때만 수를 보여준다
@@ -221,29 +289,41 @@ def render_top_news(news_list, error, glossary, pattern):
         if news["time"]:
             meta.append(html.escape(news["time"]))
         cards.append(
-            f'<article class="card"><p class="rank">{rank}</p><div>'
+            f'<article class="card lead"><p class="rank">{rank}</p>'
             f'<p class="title">{render_title(news["url"], news["title"], glossary, pattern)}</p>'
             f'<p class="meta">{" · ".join(meta)}</p>'
-            f'<p class="def" hidden></p></div></article>'
+            f'{render_defs(news["title"], glossary, pattern)}<p class="def" hidden></p>'
+            f'{render_others(news["others"], glossary, pattern, open_others)}</article>'
         )
+    rest = news_list[lead:]
+    if rest:
+        items = "".join(
+            f'<li>{render_title(news["url"], news["title"], glossary, pattern)}'
+            f' <span class="meta">{html.escape(news["source"])}</span></li>'
+            for news in rest
+        )
+        cards.append(render_rest(items, len(rest)))
     return "\n".join(cards)
 
 
 def render_geeknews(posts, error, glossary, pattern):
     if error:
-        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
-    cards = []
-    for rank, post in enumerate(posts, 1):
-        lines = "".join(f"<li>{html.escape(line)}</li>" for line in post["summary"])
-        summary = f'<ul class="summary">{lines}</ul>' if lines else ""
-        cards.append(
-            f'<article class="card"><p class="rank">{rank}</p><div>'
-            f'<p class="title">{render_title(post["url"], post["title"], glossary, pattern)}</p>'
-            f"{summary}"
-            f'<p class="meta">긱뉴스{" · " + html.escape(post["time"]) if post["time"] else ""}</p>'
-            f'<p class="def" hidden></p></div></article>'
-        )
-    return "\n".join(cards)
+        return render_error(error)
+    post = posts[0]
+    lines = "".join(f"<li>{html.escape(line)}</li>" for line in post["summary"])
+    summary = f'<ul class="summary">{lines}</ul>' if lines else ""
+    html_parts = [
+        f'<article class="card lead"><p class="rank">1</p>'
+        f'<p class="title">{render_title(post["url"], post["title"], glossary, pattern)}</p>'
+        f"{summary}"
+        f'<p class="meta">긱뉴스{" · " + html.escape(post["time"]) if post["time"] else ""}</p>'
+        f'<p class="def" hidden></p></article>'
+    ]
+    rest = posts[1:]
+    if rest:
+        items = "".join(f'<li>{render_title(other["url"], other["title"], glossary, pattern)}</li>' for other in rest)
+        html_parts.append(render_rest(items, len(rest)))
+    return "\n".join(html_parts)
 
 
 def collect_texts(trends, *news_lists):
@@ -265,17 +345,6 @@ def find_terms(texts, pattern):
             if match.group() not in found:
                 found.append(match.group())
     return found
-
-
-def render_words(terms, glossary, fetched):
-    if not fetched:
-        return '<p class="error">기사를 가져오지 못해 오늘 나온 단어를 모을 수 없어요.</p>'
-    if not terms:
-        return '<p class="guide">오늘 기사 제목에는 사전에 있는 단어가 없어요.</p>'
-    items = "".join(
-        f"<li><b>{html.escape(term)}</b>: {html.escape(glossary[term])}</li>" for term in terms
-    )
-    return f'<ul class="words">{items}</ul>'
 
 
 def pick_quiz(today_terms, glossary, rng, count=3):
@@ -300,9 +369,15 @@ def render_quiz(questions):
             f"{html.escape(choice)}</button>"
             for index, choice in enumerate(question["choices"])
         )
+        # 한 번에 한 문제만 보여준다. 첫 문제 말고는 숨겨 두고, 풀면 나오는 "다음 문제"로 넘어간다
+        hidden = " hidden" if number > 1 else ""
+        next_button = (
+            '<button type="button" class="next" hidden>다음 문제</button>' if number < len(questions) else ""
+        )
         blocks.append(
-            f'<div class="quiz"><p class="title">{number}. \'{html.escape(question["term"])}\'은(는) 무슨 뜻일까요?</p>'
-            f'{buttons}<p class="result" hidden></p></div>'
+            f'<div class="quiz"{hidden}><p class="step">{number} / {len(questions)}</p>'
+            f'<p class="title">\'{html.escape(question["term"])}\'은(는) 무슨 뜻일까요?</p>'
+            f'{buttons}<p class="result" hidden></p>{next_button}</div>'
         )
     return "\n".join(blocks)
 
@@ -368,156 +443,155 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>오늘의 쉬운 뉴스</title>
+<!-- 무료 글꼴(Pretendard, SIL OFL). 인터넷이 안 되면 맑은 고딕으로 보인다 -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
 <style>
-  body {{ margin: 0; background: #eef1f5; color: #1f2933; font-family: "Malgun Gothic", sans-serif; line-height: 1.6; word-break: keep-all; }}
-  .wrap {{ max-width: 1200px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }}
-  .masthead {{ background: #1e2a3a; color: #fff; }}
-  .masthead .wrap {{ padding-top: 22px; padding-bottom: 16px; }}
-  main {{ padding-top: 20px; padding-bottom: 48px; }}
-  h1 {{ font-size: 1.7rem; margin: 0; }}
-  h2 {{ font-size: 1.1rem; margin: 0; }}
-  h3 {{ font-size: 1.05rem; margin: 0 0 4px; }}
-  .made {{ color: #b8c4d4; margin: 2px 0 0; font-size: 0.9rem; }}
-  .guide {{ color: #666; font-size: 0.85rem; margin: 0 0 4px; }}
-  /* 넓은 화면은 뉴스 본문과 단어·퀴즈 사이드바로 나눈다. 영역마다 길이가 날마다 달라
-     여러 칸 격자로 놓으면 짧은 칸 아래가 비어서, 뉴스는 본문 한 칸에 세로로 이어 둔다 */
-  .board, .feed, .side, .pair {{ display: grid; gap: 16px; align-items: start; }}
-  .panel {{ background: #fff; border-radius: 12px; border-top: 4px solid var(--bar); box-shadow: 0 1px 3px rgba(0,0,0,0.06); padding: 14px 18px 10px; min-width: 0; }}
-  .panel > summary {{ margin-bottom: 4px; }}
-  .card {{ display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid #e6e9ee; }}
-  .card > div {{ min-width: 0; overflow-wrap: anywhere; }}
-  .rank {{ margin: 0; font-weight: bold; color: var(--bar); font-size: 1.15rem; min-width: 1.2em; }}
-  /* 주요 뉴스 1위는 오늘 가장 먼저 볼 기사라 크게 보여준다 */
-  #top .card:first-of-type .title {{ font-size: 1.3rem; font-weight: bold; line-height: 1.45; }}
-  #top .card:first-of-type .rank {{ font-size: 1.8rem; line-height: 1.2; }}
-  .title {{ margin: 0; }}
-  .meta {{ margin: 4px 0 0; color: #595959; font-size: 0.85rem; }}
-  .traffic {{ font-size: 0.8rem; font-weight: normal; color: #c05621; }}
-  .term {{ border-bottom: 2px dotted #2b6cb0; cursor: pointer; }}
-  .title a, .more a {{ color: inherit; text-decoration: none; }}
-  .title a:hover, .more a:hover {{ text-decoration: underline; }}
-  .more {{ margin: 6px 0 0; }}
-  .more summary {{ font-size: 0.85rem; color: #2b6cb0; }}
+  :root {{
+    --bg: #f2f4f6; --surface: #fff; --text: #191f28; --muted: #6b7684; --line: #e5e8eb;
+    --shadow: 0 2px 10px rgba(0,0,0,0.05); --accent: #4e5968; --tint: #eceff2;
+  }}
+  /* 영역마다 강조색(--accent)과 옅은 바탕색(--tint)을 정해 번호·제목 점·풀이 바탕에 쓴다 */
+  #top {{ --accent: #3182f6; --tint: #e8f3ff; }}
+  #economy {{ --accent: #0b8a5f; --tint: #e3f6ee; }}
+  #nation {{ --accent: #6e48e6; --tint: #efeaff; }}
+  #it {{ --accent: #d9600b; --tint: #fff0e4; }}
+  #trends {{ --accent: #4e5968; --tint: #eceff2; }}
+  #quiz {{ --accent: #b7791f; --tint: #fff4d6; }}
+
+  body {{ margin: 0; background: var(--bg); color: var(--text); line-height: 1.6; word-break: keep-all;
+         font-family: "Pretendard Variable", Pretendard, "Malgun Gothic", sans-serif; }}
+  .wrap {{ max-width: 960px; margin: 0 auto; padding: 36px 20px 56px; }}
+  a {{ color: inherit; text-decoration: none; }}
+  a:hover {{ text-decoration: underline; }}
+
+  h1 {{ font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; margin: 0; }}
+  .made {{ color: var(--muted); margin: 4px 0 0; }}
+  section {{ margin-top: 36px; }}
+  h2, h3 {{ display: flex; align-items: center; gap: 8px; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.02em; margin: 0; }}
+  h2::before, h3::before {{ content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }}
+  .guide {{ color: var(--muted); font-size: 0.9rem; margin: 2px 0 12px 18px; }}
+
+  .card {{ background: var(--surface); border-radius: 18px; padding: 20px; box-shadow: var(--shadow); overflow-wrap: anywhere; }}
+  .rank {{ display: inline-block; margin: 0 0 8px; min-width: 26px; padding: 1px 8px; border-radius: 999px; text-align: center;
+          font-size: 0.85rem; font-weight: 700; color: var(--accent); background: var(--tint); }}
+  .title {{ margin: 0; font-size: 1.05rem; font-weight: 700; line-height: 1.5; }}
+  .meta {{ margin: 6px 0 0; color: var(--muted); font-size: 0.82rem; font-weight: 400; }}
+  .summary {{ margin: 8px 0 0; padding-left: 16px; font-size: 0.9rem; color: var(--muted); }}
+  .term {{ border-bottom: 2px dotted var(--accent); cursor: pointer; }}
+  .def {{ margin: 10px 0 0; padding: 10px 12px; background: var(--tint); border-radius: 12px; font-size: 0.9rem; }}
+  .error {{ background: #fff0f0; color: #c62f2f; padding: 14px 18px; border-radius: 18px; margin: 0; }}
+  .new {{ font-size: 0.68rem; font-weight: 700; color: #fff; background: #f04452; border-radius: 6px; padding: 1px 5px; margin-left: 4px; vertical-align: middle; }}
+
+  /* 제목에 나온 단어 풀이: 누르지 않아도 카드 밑에 펼쳐져 있다 */
+  .defs {{ list-style: none; margin: 12px 0 0; padding: 12px 14px; background: var(--tint); border-radius: 12px; font-size: 0.9rem; }}
+  .defs li + li {{ margin-top: 6px; }}
+  .defs b {{ color: var(--accent); margin-right: 4px; }}
+
+  /* 꼭 알 것 3개: 1위는 파란 큰 카드, 2·3위는 흰 카드 */
+  .must {{ display: grid; gap: 12px; }}
+  .must .lead {{ padding: 24px; }}
+  .must .lead .title {{ font-size: 1.3rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.45; }}
+  .must .lead:first-child {{ background: linear-gradient(135deg, #3182f6, #1b5fd1); color: #fff; }}
+  .must .lead:first-child .rank {{ background: rgba(255,255,255,0.2); color: #fff; }}
+  .must .lead:first-child .rank::after {{ content: "위 · 오늘 가장 큰 뉴스"; }}
+  .must .lead:first-child .title {{ font-size: 1.55rem; }}
+  .must .lead:first-child .meta {{ color: rgba(255,255,255,0.8); }}
+  .must .lead:first-child .term {{ border-color: #fff; }}
+  .must .lead:first-child .defs, .must .lead:first-child .def {{ background: rgba(255,255,255,0.16); color: #fff; }}
+  .must .lead:first-child .defs b {{ color: #fff; }}
+
+  /* 나머지는 "N개 더 보기"로 접어 둔다 */
+  .rest {{ padding: 0; }}
+  .rest > summary {{ cursor: pointer; padding: 14px 20px; font-size: 0.9rem; font-weight: 600; color: var(--accent); }}
+  .rest ul {{ margin: 0; padding: 0 20px 6px 38px; }}
+  .rest li {{ margin: 0 0 10px; font-size: 0.95rem; }}
+  .rest .def {{ margin: 0 20px 16px; }}
+  /* 다른 언론사 제목: 언론사마다 제목을 다르게 뽑아, 한 곳만 보면 그 시각만 보게 된다 */
+  .others {{ margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }}
+  .others summary {{ cursor: pointer; font-size: 0.85rem; font-weight: 600; color: var(--muted); }}
+  .others ul {{ margin: 6px 0 0; padding-left: 18px; font-size: 0.92rem; }}
+  .others li {{ margin: 4px 0; }}
+  .must .lead:first-child .others {{ border-color: rgba(255,255,255,0.3); }}
+  .must .lead:first-child .others summary, .must .lead:first-child .others .meta {{ color: rgba(255,255,255,0.85); }}
+  .more {{ margin: 8px 0 0; }}
+  .more summary {{ font-size: 0.85rem; color: var(--accent); cursor: pointer; }}
   .more ul {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; }}
   .more li {{ margin: 4px 0; }}
-  .def {{ margin: 8px 0 0; padding: 8px 10px; background: #ebf4ff; border-radius: 6px; font-size: 0.9rem; }}
-  .error {{ background: #fff5f5; color: #c53030; padding: 12px 16px; border-radius: 10px; }}
-  a {{ color: #2b6cb0; }}
-  .new {{ font-size: 0.7rem; font-weight: bold; color: #fff; background: #c53030; border-radius: 4px; padding: 1px 5px; vertical-align: middle; }}
-  .words {{ margin: 0; padding: 4px 0 4px 18px; font-size: 0.92rem; }}
-  .words li {{ margin: 6px 0; }}
-  .quiz {{ padding: 12px 0; border-top: 1px solid #e6e9ee; }}
-  .choice {{ display: block; width: 100%; text-align: left; font: inherit; font-size: 0.9rem; color: inherit; background: #fff; margin-top: 6px; padding: 8px 10px; border: 1px solid #cbd5e0; border-radius: 6px; cursor: pointer; }}
-  .choice.right {{ background: #f0fff4; border-color: #2f855a; }}
-  .choice.wrong {{ background: #fff5f5; border-color: #c53030; }}
-  .result {{ margin: 8px 0 0; font-weight: bold; }}
-  footer {{ margin-top: 24px; }}
-  .toc {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; }}
-  .toc a {{ font-size: 0.85rem; text-decoration: none; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.12); color: #fff; }}
-  .toc a:hover {{ background: rgba(255,255,255,0.25); }}
-  summary {{ cursor: pointer; }}
-  summary h2 {{ display: inline; }}
-  /* 영역마다 위쪽 띠와 순위 숫자 색을 달리해 지금 어느 영역을 보는지 알 수 있게 한다 */
-  #top {{ --bar: #2b6cb0; }}
-  #economy {{ --bar: #2f855a; }}
-  #nation {{ --bar: #6b46c1; }}
-  #it {{ --bar: #dd6b20; }}
-  #trends {{ --bar: #718096; }}
-  #words {{ --bar: #319795; }}
-  #quiz {{ --bar: #d69e2e; }}
-  .summary {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.88rem; color: #444; }}
-  /* 좁은 화면은 HTML 순서대로 한 줄로 쌓이고, 중간 폭부터 경제·정치를 나란히 둔다.
-     둘 다 기사 수가 같아 높이가 비슷하므로, 여기서는 높이를 맞춰 아래 끝을 가지런히 한다 */
+
+  /* 분야별 1위: 넓은 화면은 2칸, 좁은 화면은 한 줄 */
+  .fields {{ display: grid; gap: 16px; }}
   @media (min-width: 760px) {{
-    .pair {{ grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }}
+    .fields {{ grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }}
   }}
-  /* 사이드바는 스크롤해도 화면에 붙어 따라오게 하고, 화면보다 길면 사이드바 안에서 스크롤한다 */
-  @media (min-width: 1100px) {{
-    .board {{ grid-template-columns: minmax(0, 1fr) 340px; }}
-    .side {{ position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }}
-  }}
+  .field {{ margin: 0; }}
+  .field h3 {{ font-size: 1.1rem; }}
+  .field .guide {{ margin-bottom: 10px; }}
+  .field > .card + .card {{ margin-top: 8px; }}
+  .headword {{ margin: 0 0 6px; }}
+  .keyword {{ font-size: 1.1rem; font-weight: 800; }}
+  .traffic {{ font-size: 0.78rem; color: var(--muted); }}
+
+  /* 퀴즈: 한 번에 한 문제 */
+  .quiz {{ max-width: 560px; background: var(--surface); border-radius: 18px; padding: 20px; box-shadow: var(--shadow); }}
+  .step {{ margin: 0 0 4px; font-size: 0.82rem; font-weight: 700; color: var(--accent); }}
+  .quiz .title {{ font-size: 1.1rem; margin-bottom: 6px; }}
+  .choice {{ display: block; width: 100%; text-align: left; font: inherit; font-size: 0.92rem; color: inherit; background: var(--bg);
+            margin-top: 8px; padding: 12px 14px; border: 2px solid transparent; border-radius: 12px; cursor: pointer; }}
+  .choice:hover:enabled {{ border-color: var(--line); }}
+  .choice.right {{ background: #e3f6ee; border-color: #0b8a5f; }}
+  .choice.wrong {{ background: #fff0f0; border-color: #e5484d; }}
+  .result {{ margin: 12px 0 0; font-weight: 700; }}
+  .next {{ margin-top: 12px; font: inherit; font-weight: 700; color: #fff; background: var(--accent); border: 0; border-radius: 12px;
+          padding: 10px 18px; cursor: pointer; }}
+
+  footer {{ margin-top: 40px; color: var(--muted); font-size: 0.82rem; }}
+  footer a {{ text-decoration: underline; }}
+
   @media (prefers-color-scheme: dark) {{
-    .masthead {{ background: #0f1620; }}
-    .more summary {{ color: #91caff; }}
-    .summary {{ color: #d5dbe1; }}
-    body {{ background: #151719; color: #f1f3f5; }}
-    .panel {{ background: #23272b; }}
-    .card, .quiz {{ border-color: #343a40; }}
-    .choice {{ background: #2d3238; border-color: #4a5560; }}
-    .choice.right {{ background: #1c3d2a; border-color: #68d391; }}
-    .choice.wrong {{ background: #441e24; border-color: #fc8181; }}
-    .made, .guide, .meta {{ color: #c0c7cf; }}
-    .rank, a {{ color: #91caff; }}
-    .term {{ border-color: #91caff; }}
-    .traffic {{ color: #ffb780; }}
-    .def {{ background: #193753; }}
-    .error {{ background: #441e24; color: #ffb4b4; }}
+    :root {{ --bg: #111316; --surface: #1d2025; --text: #eceff1; --muted: #a3abb5; --line: #30353b; --shadow: none; }}
+    #top {{ --accent: #6aa6ff; --tint: #1b2d47; }}
+    #economy {{ --accent: #4fd1a1; --tint: #15322a; }}
+    #nation {{ --accent: #a993ff; --tint: #29224a; }}
+    #it {{ --accent: #ffa260; --tint: #3a2616; }}
+    #trends {{ --accent: #b5bec9; --tint: #2a2f36; }}
+    #quiz {{ --accent: #f2c14e; --tint: #3a3015; }}
+    .must .lead:first-child {{ background: linear-gradient(135deg, #2a6fd6, #1a4ea3); }}
+    .choice.right {{ background: #15322a; border-color: #4fd1a1; }}
+    .choice.wrong {{ background: #3d1d20; border-color: #ff8a8f; }}
+    .next {{ color: #111316; }}
+    .error {{ background: #3d1d20; color: #ffb4b4; }}
   }}
 </style>
 </head>
 <body>
-<header class="masthead"><div class="wrap">
-  <h1>오늘의 쉬운 뉴스</h1>
-  <p class="made">{made_at} 기준</p>
-
-  <nav class="toc">
-    <a href="#top">주요 뉴스</a><a href="#economy">경제</a><a href="#nation">정치·사회</a><a href="#it">IT·개발</a><a href="#trends">많이 찾은 것</a><a href="#words">오늘의 단어</a><a href="#quiz">퀴즈</a>
-  </nav>
-</div></header>
 <main class="wrap">
-  <div class="board">
-  <div class="feed">
-  <details open class="panel" id="top"><summary><h2>알아 두면 좋은 주요 뉴스</h2></summary>
-  <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요. 제목을 누르면 기사가, 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
-  {top_news_html}
-  </details>
+  <h1>오늘의 쉬운 뉴스</h1>
+  <p class="made">{made_at} 기준 · 이것만 보면 오늘은 끝이에요</p>
 
-  <div class="pair">
-  <details open class="panel" id="economy"><summary><h2>경제</h2></summary>
-  <p class="guide">돈·물가·주식·부동산처럼 지갑과 이어지는 뉴스예요.</p>
-  {economy_html}
-  </details>
+  <section id="top">
+  <h2>오늘 꼭 알 것 3가지</h2>
+  <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요. 어려운 단어 풀이와, 같은 일을 다른 언론사는 어떤 제목으로 썼는지 붙여 뒀어요.</p>
+  <div class="must">{top_news_html}</div>
+  </section>
 
-  <details open class="panel" id="nation"><summary><h2>정치·사회</h2></summary>
-  <p class="guide">국회·정부·법원 소식이 대부분이에요. 사회 뉴스도 조금 섞여요.</p>
-  {nation_html}
-  </details>
+  <section>
+  <h2>분야별 1위</h2>
+  <p class="guide">분야마다 하나씩만 보여줘요. 더 궁금하면 "더 보기"를 눌러요.</p>
+  <div class="fields">
+    <div class="field" id="economy"><h3>경제</h3><p class="guide">돈·물가·주식·부동산처럼 지갑과 이어지는 뉴스</p>{economy_html}</div>
+    <div class="field" id="nation"><h3>정치·사회</h3><p class="guide">국회·정부·법원 소식이 대부분이에요</p>{nation_html}</div>
+    <div class="field" id="it"><h3>IT·개발</h3><p class="guide">긱뉴스 최신 글과 요약</p>{geeknews_html}</div>
+    <div class="field" id="trends"><h3>많이 찾은 것</h3><p class="guide">구글 검색이 갑자기 늘어난 키워드. 가볍게 보면 돼요</p>{new_note}{trends_html}</div>
   </div>
+  </section>
 
-  <details open class="panel" id="it"><summary><h2>IT·개발 동향</h2></summary>
-  <p class="guide">긱뉴스 최신 글이에요. 요약만 읽어도 흐름을 알 수 있어요.</p>
-  {geeknews_html}
-  </details>
-
-  <details open class="panel" id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
-  <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 연예·스포츠가 많아 가볍게 보면 돼요.</p>
-  {new_note}
-  {trends_html}
-  </details>
-  </div>
-
-  <aside class="side">
-  <details open class="panel" id="words"><summary><h2>오늘 기사에 나온 단어</h2></summary>
-  <p class="guide">뉴스를 다 안 읽어도 단어 뜻만 알아 두면 돼요.</p>
-  {words_html}
-  </details>
-
-  <details open class="panel" id="quiz"><summary><h2>오늘의 단어 퀴즈</h2></summary>
-  <p class="guide">뜻이 맞는 보기를 눌러 보세요.</p>
+  <section id="quiz">
+  <h2>오늘의 단어 퀴즈</h2>
+  <p class="guide">오늘 뉴스에 나온 단어예요. 뜻이 맞는 보기를 눌러 보세요.</p>
   {quiz_html}
-  </details>
-  </aside>
-  </div>
-  <footer class="meta">출처: 구글 트렌드(한국), 구글 뉴스(한국판), 긱뉴스 · 용어 풀이 {term_count}개{archive_link}</footer>
+  </section>
+  <footer>출처: 구글 트렌드(한국), 구글 뉴스(한국판), 긱뉴스 · 어떤 기사를 보여줄지는 구글 뉴스가 고른 순서를 따라요 · 용어 풀이 {term_count}개{archive_link}</footer>
 </main>
-<script>
-  // 접혀 있는 섹션으로 목차 이동을 하면 아무것도 안 보이므로, 이동하면서 펼친다
-  document.querySelectorAll(".toc a").forEach(function (link) {{
-    link.addEventListener("click", function () {{
-      document.querySelector(link.getAttribute("href")).open = true;
-    }});
-  }});
-</script>
 <script>
   // 보기를 누르면 그 문제의 보기를 모두 잠그고, 정답은 초록색·고른 오답은 빨간색으로 보여준다
   document.addEventListener("click", function (event) {{
@@ -531,8 +605,20 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
     var correct = choice.dataset.correct === "1";
     if (!correct) choice.classList.add("wrong");
     var result = quiz.querySelector(".result");
-    result.textContent = correct ? "정답이에요!" : "아쉬워요. 초록색 보기가 정답이에요.";
+    var next = quiz.querySelector(".next");
+    result.textContent = (correct ? "정답이에요!" : "아쉬워요. 초록색 보기가 정답이에요.") + (next ? "" : " 오늘 퀴즈 끝!");
     result.hidden = false;
+    if (next) next.hidden = false;
+  }});
+  // "다음 문제"를 누르면 지금 문제를 숨기고 다음 문제를 보여준다
+  document.addEventListener("click", function (event) {{
+    var next = event.target.closest(".next");
+    if (!next) return;
+    var quiz = next.closest(".quiz");
+    var following = quiz.nextElementSibling;
+    quiz.hidden = true;
+    following.hidden = false;
+    following.querySelector(".choice").focus();
   }});
 </script>
 <script>
@@ -601,12 +687,9 @@ def main():
         "new_note": new_note,
         "trends_html": render_trends(trends, trends_error, glossary, pattern, new_keywords),
         "top_news_html": render_top_news(top_news, top_news_error, glossary, pattern),
-        "economy_html": render_top_news(economy, economy_error, glossary, pattern),
-        "nation_html": render_top_news(nation, nation_error, glossary, pattern),
+        "economy_html": render_top_news(economy, economy_error, glossary, pattern, lead=1, open_others=False),
+        "nation_html": render_top_news(nation, nation_error, glossary, pattern, lead=1, open_others=False),
         "geeknews_html": render_geeknews(geeknews, geeknews_error, glossary, pattern),
-        "words_html": render_words(
-            today_terms, glossary, trends is not None or any(news is not None for news in news_lists)
-        ),
         "quiz_html": render_quiz(questions),
     }
 
