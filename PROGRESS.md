@@ -15,7 +15,8 @@ AI 유료 구독이 없어도 쓸 수 있어야 한다.
 - 보관: 두 영역 모두 성공하면 `archive/날짜.html`, `archive/날짜.json`(키워드), `archive/index.html`(목록)을 저장한다.
 - 용어 사전 `glossary.json`: 64개. 제목 속 단어를 누르면 풀이가 뜬다.
 - 테스트: `python -m unittest discover tests`를 실행하면 14개 모두 통과한다. 인터넷 없이 돈다.
-- 이 폴더는 git으로 관리하지 않는다. 코덱스 작업 전 백업은 `C:\Users\KJ_KIM\.codex\visualizations\2026\12\21\01a298ec-5fb0-7350-a786-c30a60d96dc7\news_beginner_backup`에 있다.
+- git으로 관리하고, GitHub 비공개 저장소 `KimGiJeong1101/news-beginner`의 `main` 브랜치에 올린다(2026-12-22 시작). `news.html`, `archive/`, `__pycache__/`, `.github/modernize/`는 `.gitignore`로 뺀다.
+- git을 쓰기 전 코덱스 작업 때 만든 옛 백업은 `C:\Users\KJ_KIM\.codex\visualizations\2026\12\21\01a298ec-5fb0-7350-a786-c30a60d96dc7\news_beginner_backup`에 있다.
 
 ## 정한 것과 이유
 
@@ -38,7 +39,8 @@ AI 유료 구독이 없어도 쓸 수 있어야 한다.
 ## 작업 방식
 
 - 쉬운 작업과 중간 난이도 작업은 `codex_tasks.md`에 지시문으로 적어 코덱스에게 맡긴다.
-- 코덱스가 끝내면 Claude가 백업과 비교해 검토하고, 승인을 받은 뒤 고친다.
+- 코덱스에게 맡기기 전에 커밋해 둔다. 코덱스가 끝내면 Claude가 그 커밋과 비교(`git diff`)해 검토하고, 승인을 받은 뒤 고친다.
+- 커밋·push는 메시지 전문과 파일 목록을 보여주고 승인받은 뒤 한다.
 - 같은 파일을 Claude와 코덱스가 동시에 고치지 않는다.
 
 ## 남은 일
@@ -50,4 +52,4 @@ AI 유료 구독이 없어도 쓸 수 있어야 한다.
 - [ ] 선택: `archive` 폴더가 계속 쌓인다. 오래된 보관본을 자동으로 지울지 정해야 한다.
 - [ ] `codex_tasks.md` 1번 작업의 끝나는 기준이 "65개"로 적혀 있는데, "수교"를 빼서 지금은 64개다. 고칠지 정해야 한다.
 - [ ] 프로젝트와 무관한 `.github/modernize` 폴더 처리. VS Code의 Java→Azure 이전 확장이 만든 것으로 보이고, 원격 전송 스크립트가 들어 있다. 지울지 정해야 하는데, 확장이 다시 만들 수 있다(확인 필요).
-- [ ] 선택: git으로 버전 관리 시작
+- [x] git으로 버전 관리 시작, GitHub 비공개 저장소에 올림 (2026-12-22)
