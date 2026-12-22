@@ -1,4 +1,4 @@
-"""오늘의 쉬운 뉴스: 구글 트렌드·구글 뉴스 RSS를 모아 news.html로 만들고 브라우저로 연다."""
+"""오늘의 쉬운 뉴스: 구글 트렌드·구글 뉴스·긱뉴스 RSS를 모아 news.html로 만들고 브라우저로 연다."""
 
 import argparse
 import html
@@ -22,8 +22,16 @@ DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 TRENDS_URL = "https://trends.google.com/trending/rss?geo=KR"
 TOP_NEWS_URL = "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"
 HT_NS = "{https://trends.google.com/trending/rss}"
+# 구글 뉴스 분야별 RSS. 순수 "정치" 분야는 없어 정치 기사가 대부분인 "대한민국" 분야를 쓴다
+ECONOMY_URL = "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"
+NATION_URL = "https://news.google.com/rss/headlines/section/topic/NATION?hl=ko&gl=KR&ceid=KR:ko"
+# 긱뉴스: 개발·IT 소식마다 한국어 요약이 붙어 있어 AI 없이도 내용을 짧게 보여줄 수 있다
+GEEKNEWS_URL = "https://news.hada.io/rss/news"
+ATOM_NS = "{http://www.w3.org/2005/Atom}"
 
 ITEM_COUNT = 5
+SECTION_COUNT = 3
+SUMMARY_LINES = 2
 KST = timezone(timedelta(hours=9))
 
 
@@ -67,8 +75,9 @@ def load_trends():
     return trends
 
 
-def load_top_news():
-    root = fetch_xml(TOP_NEWS_URL)
+def load_top_news(url=TOP_NEWS_URL, count=ITEM_COUNT):
+    """구글 뉴스 RSS를 읽는다. 주요 뉴스와 분야별(경제·대한민국) 뉴스가 같은 형식이라 함께 쓴다."""
+    root = fetch_xml(url)
     news_list = []
     for item in root.iter("item"):
         source = item.findtext("source", "")
@@ -86,11 +95,34 @@ def load_top_news():
             "outlet_count": outlet_count,
             "time": to_kst_text(item.findtext("pubDate", "")),
         })
-        if len(news_list) == ITEM_COUNT:
+        if len(news_list) == count:
             break
     if not news_list:
         raise ValueError("RSS에 항목이 없습니다. 형식이 바뀌었을 수 있습니다.")
     return news_list
+
+
+def load_geeknews():
+    root = fetch_xml(GEEKNEWS_URL)
+    posts = []
+    for entry in root.findall(f"{ATOM_NS}entry")[:ITEM_COUNT]:
+        link = entry.find(f"{ATOM_NS}link")
+        # 본문(content)은 <li> 목록으로 된 요약이라, 앞의 몇 줄만 글자로 뽑는다
+        content = entry.findtext(f"{ATOM_NS}content", "")
+        summary = [
+            html.unescape(re.sub(r"<[^>]+>", "", line)).strip()
+            for line in re.findall(r"<li>(.*?)</li>", content, re.S)
+        ]
+        published = entry.findtext(f"{ATOM_NS}published", "")
+        posts.append({
+            "title": entry.findtext(f"{ATOM_NS}title", ""),
+            "url": link.get("href", "") if link is not None else "",
+            "summary": [line for line in summary if line][:SUMMARY_LINES],
+            "time": datetime.fromisoformat(published).astimezone(KST).strftime("%m/%d %H:%M") if published else "",
+        })
+    if not posts:
+        raise ValueError("RSS에 항목이 없습니다. 형식이 바뀌었을 수 있습니다.")
+    return posts
 
 
 def load_section(loader):
@@ -182,13 +214,31 @@ def render_top_news(news_list, error, glossary, pattern):
     return "\n".join(cards)
 
 
-def collect_texts(trends, top_news):
+def render_geeknews(posts, error, glossary, pattern):
+    if error:
+        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
+    cards = []
+    for rank, post in enumerate(posts, 1):
+        lines = "".join(f"<li>{html.escape(line)}</li>" for line in post["summary"])
+        summary = f'<ul class="summary">{lines}</ul>' if lines else ""
+        cards.append(
+            f'<article class="card"><p class="rank">{rank}</p><div>'
+            f'<p class="title">{mark_terms(post["title"], glossary, pattern)}</p>'
+            f"{summary}"
+            f'<p class="meta">긱뉴스 · {html.escape(post["time"])} · {render_link(post["url"], "자세히 보기")}</p>'
+            f'<p class="def" hidden></p></div></article>'
+        )
+    return "\n".join(cards)
+
+
+def collect_texts(trends, *news_lists):
     """용어를 찾을 글(트렌드 키워드, 기사 제목)을 모은다. 실패한 영역(None)은 건너뛴다."""
     texts = []
     for trend in trends or []:
         texts.append(trend["keyword"])
         texts.extend(article["news_title"] for article in trend["articles"])
-    texts.extend(news["title"] for news in top_news or [])
+    for news_list in news_lists:
+        texts.extend(news["title"] for news in news_list or [])
     return texts
 
 
@@ -331,7 +381,16 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .choice.wrong {{ background: #fff5f5; border-color: #c53030; }}
   .result {{ margin: 8px 0 0; font-weight: bold; }}
   footer {{ margin-top: 24px; }}
+  .toc {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; }}
+  .toc a {{ font-size: 0.85rem; text-decoration: none; padding: 4px 10px; border-radius: 999px; background: #e2e8f0; color: #2d3748; }}
+  summary {{ cursor: pointer; }}
+  summary h2 {{ display: inline; }}
+  details {{ margin-top: 28px; }}
+  details > .guide {{ margin-top: 4px; }}
+  .summary {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.88rem; color: #444; }}
   @media (prefers-color-scheme: dark) {{
+    .toc a {{ background: #2d3238; color: #e2e8f0; }}
+    .summary {{ color: #d5dbe1; }}
     body {{ background: #151719; color: #f1f3f5; }}
     .card, .words, .quiz {{ background: #23272b; }}
     .choice {{ background: #2d3238; border-color: #4a5560; }}
@@ -351,24 +410,55 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <h1>오늘의 쉬운 뉴스</h1>
   <p class="made">{made_at} 기준</p>
 
-  <h2>오늘 사람들이 많이 찾은 것</h2>
+  <nav class="toc">
+    <a href="#trends">많이 찾은 것</a><a href="#top">주요 뉴스</a><a href="#economy">경제</a><a href="#nation">정치·사회</a><a href="#it">IT·개발</a><a href="#words">오늘의 단어</a><a href="#quiz">퀴즈</a>
+  </nav>
+
+  <details open id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
   <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
   {new_note}
   {trends_html}
+  </details>
 
-  <h2>알아 두면 좋은 주요 뉴스</h2>
+  <details open id="top"><summary><h2>알아 두면 좋은 주요 뉴스</h2></summary>
   <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요.</p>
   {top_news_html}
+  </details>
 
-  <h2>오늘 기사에 나온 단어</h2>
+  <details open id="economy"><summary><h2>경제</h2></summary>
+  <p class="guide">돈·물가·주식·부동산처럼 지갑과 이어지는 뉴스예요.</p>
+  {economy_html}
+  </details>
+
+  <details open id="nation"><summary><h2>정치·사회</h2></summary>
+  <p class="guide">국회·정부·법원 소식이 대부분이에요. 사회 뉴스도 조금 섞여요.</p>
+  {nation_html}
+  </details>
+
+  <details open id="it"><summary><h2>IT·개발 동향</h2></summary>
+  <p class="guide">긱뉴스 최신 글이에요. 요약만 읽어도 흐름을 알 수 있어요.</p>
+  {geeknews_html}
+  </details>
+
+  <details open id="words"><summary><h2>오늘 기사에 나온 단어</h2></summary>
   <p class="guide">뉴스를 다 안 읽어도 단어 뜻만 알아 두면 돼요.</p>
   {words_html}
+  </details>
 
-  <h2>오늘의 단어 퀴즈</h2>
+  <details open id="quiz"><summary><h2>오늘의 단어 퀴즈</h2></summary>
   <p class="guide">뜻이 맞는 보기를 눌러 보세요.</p>
   {quiz_html}
-  <footer class="meta">출처: 구글 트렌드(한국), 구글 뉴스(한국판) · 용어 풀이 {term_count}개{archive_link}</footer>
+  </details>
+  <footer class="meta">출처: 구글 트렌드(한국), 구글 뉴스(한국판), 긱뉴스 · 용어 풀이 {term_count}개{archive_link}</footer>
 </main>
+<script>
+  // 접혀 있는 섹션으로 목차 이동을 하면 아무것도 안 보이므로, 이동하면서 펼친다
+  document.querySelectorAll(".toc a").forEach(function (link) {{
+    link.addEventListener("click", function () {{
+      document.querySelector(link.getAttribute("href")).open = true;
+    }});
+  }});
+</script>
 <script>
   // 보기를 누르면 그 문제의 보기를 모두 잠그고, 정답은 초록색·고른 오답은 빨간색으로 보여준다
   document.addEventListener("click", function (event) {{
@@ -419,6 +509,9 @@ def main():
     today = now.date()
     trends, trends_error = load_section(load_trends)
     top_news, top_news_error = load_section(load_top_news)
+    economy, economy_error = load_section(lambda: load_top_news(ECONOMY_URL, SECTION_COUNT))
+    nation, nation_error = load_section(lambda: load_top_news(NATION_URL, SECTION_COUNT))
+    geeknews, geeknews_error = load_section(load_geeknews)
     previous, previous_error = load_section(lambda: load_previous_keywords(today))
 
     new_keywords = set()
@@ -430,7 +523,8 @@ def main():
         new_keywords = {trend["keyword"] for trend in trends} - previous_keywords
         new_note = f'<p class="guide">NEW는 지난 기록({previous_date})에는 없던 키워드예요.</p>'
 
-    today_terms = find_terms(collect_texts(trends, top_news), pattern)
+    news_lists = (top_news, economy, nation, geeknews)
+    today_terms = find_terms(collect_texts(trends, *news_lists), pattern)
     # 같은 날은 몇 번을 실행해도 같은 퀴즈가 나오도록 날짜로 무작위 순서를 고정한다
     questions = pick_quiz(today_terms, glossary, random.Random(today.isoformat()))
     page_values = {
@@ -439,12 +533,18 @@ def main():
         "new_note": new_note,
         "trends_html": render_trends(trends, trends_error, glossary, pattern, new_keywords),
         "top_news_html": render_top_news(top_news, top_news_error, glossary, pattern),
-        "words_html": render_words(today_terms, glossary, trends is not None or top_news is not None),
+        "economy_html": render_top_news(economy, economy_error, glossary, pattern),
+        "nation_html": render_top_news(nation, nation_error, glossary, pattern),
+        "geeknews_html": render_geeknews(geeknews, geeknews_error, glossary, pattern),
+        "words_html": render_words(
+            today_terms, glossary, trends is not None or any(news is not None for news in news_lists)
+        ),
         "quiz_html": render_quiz(questions),
     }
 
-    # 실패한 결과로 그날 보관본과 키워드 기록을 덮어쓰지 않도록, 둘 다 성공했을 때만 보관한다
-    if trends_error or top_news_error:
+    # 실패한 결과로 그날 보관본과 키워드 기록을 덮어쓰지 않도록, 모든 영역이 성공했을 때만 보관한다
+    errors = [trends_error, top_news_error, economy_error, nation_error, geeknews_error]
+    if any(errors):
         archive_message = "건너뜀 (가져오기 실패)"
     else:
         save_archive(today, trends, PAGE_TEMPLATE.format(
@@ -460,6 +560,9 @@ def main():
 
     print(f"트렌드: {'실패 - ' + trends_error if trends_error else f'{len(trends)}개'}")
     print(f"주요 뉴스: {'실패 - ' + top_news_error if top_news_error else f'{len(top_news)}개'}")
+    print(f"경제: {'실패 - ' + economy_error if economy_error else f'{len(economy)}개'}")
+    print(f"정치·사회: {'실패 - ' + nation_error if nation_error else f'{len(nation)}개'}")
+    print(f"IT·개발: {'실패 - ' + geeknews_error if geeknews_error else f'{len(geeknews)}개'}")
     print(f"NEW 키워드: {len(new_keywords)}개" + (f" (지난 기록 읽기 실패 - {previous_error})" if previous_error else ""))
     print(f"저장: {OUTPUT_PATH}")
     print(f"보관: {archive_message}")

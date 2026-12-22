@@ -1,3 +1,4 @@
+import json
 import random
 import tempfile
 import unittest
@@ -64,9 +65,59 @@ class NewsTests(unittest.TestCase):
         self.assertEqual([[a["news_title"] for a in t["articles"]] for t in trends], expected)
 
     @patch("make_news.fetch_xml")
+    def test_section_news_url_and_count(self, fetch):
+        # 분야별 뉴스는 같은 함수로 다른 주소를 읽고, 정한 개수까지만 담는다.
+        fetch.return_value = ET.parse(SAMPLES / "top_news.xml")
+        news = make_news.load_top_news("https://e.org/economy", 1)
+        fetch.assert_called_once_with("https://e.org/economy")
+        self.assertEqual([n["title"] for n in news], ["환율 변화"])
+
+    @patch("make_news.fetch_xml")
+    def test_geeknews(self, fetch):
+        atom = """<feed xmlns="http://www.w3.org/2005/Atom">
+          <entry><title>Git 3.0 예고</title><link rel="alternate" href="https://news.hada.io/topic?id=1"/>
+            <published>2026-12-22T13:00:00+00:00</published>
+            <content type="html">&lt;ul&gt;&lt;li&gt;첫 &lt;b&gt;요약&lt;/b&gt; &amp;amp; 설명&lt;/li&gt;&lt;li&gt;&lt;/li&gt;&lt;li&gt;둘째&lt;/li&gt;&lt;li&gt;셋째&lt;/li&gt;&lt;/ul&gt;</content>
+          </entry>
+          <entry><title>요약 없는 글</title></entry>
+        </feed>"""
+        fetch.return_value = ET.fromstring(atom)
+        first, second = make_news.load_geeknews()
+        # 태그는 지우고 &amp; 같은 문자는 되살리며, 빈 줄은 빼고 앞의 2줄만 담는다.
+        self.assertEqual(first["summary"], ["첫 요약 & 설명", "둘째"])
+        self.assertEqual(first["url"], "https://news.hada.io/topic?id=1")
+        self.assertEqual(first["time"], "12/22 22:00")
+        self.assertEqual((second["summary"], second["url"], second["time"]), ([], "", ""))
+
+    def test_render_geeknews(self):
+        posts = [
+            {"title": "<AI>", "url": "https://e.org/1", "summary": ["a < b"], "time": "12/22 22:00"},
+            {"title": "요약 없음", "url": "", "summary": [], "time": ""},
+        ]
+        html_text = make_news.render_geeknews(posts, None, {}, make_news.build_term_pattern({"x": "y"}))
+        self.assertIn("&lt;AI&gt;", html_text)
+        self.assertIn("<li>a &lt; b</li>", html_text)
+        # 요약이 없는 글에는 빈 목록을 만들지 않는다.
+        self.assertEqual(html_text.count('<ul class="summary">'), 1)
+        self.assertIn("가져오기 실패: 오류", make_news.render_geeknews(None, "오류", {}, None))
+
+    def test_collect_texts_many_sections(self):
+        texts = make_news.collect_texts(None, [{"title": "경제"}], None, [{"title": "IT"}])
+        self.assertEqual(texts, ["경제", "IT"])
+
+    def test_glossary_rules(self):
+        # 사전에 같은 단어가 두 번 들어가면 json이 앞의 풀이를 조용히 버리므로 직접 센다.
+        pairs = json.loads(make_news.GLOSSARY_PATH.read_text(encoding="utf-8"), object_pairs_hook=list)
+        terms = [term for term, _ in pairs]
+        self.assertEqual(len(terms), len(set(terms)))
+        # 1글자 단어는 다른 단어 안에서 잘못 표시되기 쉬워 넣지 않는다(與·野 같은 한자 줄임말은 예외).
+        self.assertEqual([t for t in terms if len(t) < 2 and t not in ("與", "野")], [])
+        self.assertTrue(all(definition.strip() for _, definition in pairs))
+
+    @patch("make_news.fetch_xml")
     def test_empty_feed(self, fetch):
         fetch.return_value = ET.fromstring("<rss><channel/></rss>")
-        for loader in (make_news.load_trends, make_news.load_top_news):
+        for loader in (make_news.load_trends, make_news.load_top_news, make_news.load_geeknews):
             with self.subTest(loader=loader), self.assertRaises(ValueError):
                 loader()
 
