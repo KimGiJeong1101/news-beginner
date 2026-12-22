@@ -1,0 +1,9 @@
+<rss><channel>
+  <item>
+    <title>환율 변화 - 예시신문</title>
+    <source>예시신문</source>
+    <link>https://example.org/2</link>
+    <description><![CDATA[<ol><li>가</li><li>나</li><li>다</li><li>라</li><li>마</li></ol>]]></description>
+  </item>
+  <item><title>금리 동결</title><source>예시일보</source></item>
+</channel></rss>

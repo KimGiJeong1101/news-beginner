@@ -1,0 +1,471 @@
+"""오늘의 쉬운 뉴스: 구글 트렌드·구글 뉴스 RSS를 모아 news.html로 만들고 브라우저로 연다."""
+
+import argparse
+import html
+import json
+import random
+import re
+import urllib.request
+import webbrowser
+import xml.etree.ElementTree as ET
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from urllib.parse import urlparse
+
+BASE_DIR = Path(__file__).parent
+GLOSSARY_PATH = BASE_DIR / "glossary.json"
+OUTPUT_PATH = BASE_DIR / "news.html"
+ARCHIVE_DIR = BASE_DIR / "archive"
+DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+TRENDS_URL = "https://trends.google.com/trending/rss?geo=KR"
+TOP_NEWS_URL = "https://news.google.com/rss?hl=ko&gl=KR&ceid=KR:ko"
+HT_NS = "{https://trends.google.com/trending/rss}"
+
+ITEM_COUNT = 5
+KST = timezone(timedelta(hours=9))
+
+
+def fetch_xml(url):
+    # 기본 User-Agent로 요청하면 거절하는 경우가 있어 일반 브라우저 값으로 보낸다
+    request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        return ET.fromstring(response.read())
+
+
+def to_kst_text(pub_date):
+    if not pub_date:
+        return ""
+    return parsedate_to_datetime(pub_date).astimezone(KST).strftime("%m/%d %H:%M")
+
+
+def load_trends():
+    root = fetch_xml(TRENDS_URL)
+    trends = []
+    for item in root.iter("item"):
+        articles = [
+            {
+                "news_title": news.findtext(f"{HT_NS}news_item_title", ""),
+                "news_source": news.findtext(f"{HT_NS}news_item_source", ""),
+                "news_url": news.findtext(f"{HT_NS}news_item_url", ""),
+            }
+            for news in item.findall(f"{HT_NS}news_item")
+            # 제목 없는 기사는 화면에 빈 줄만 남기므로 처음부터 뺀다
+            if news.findtext(f"{HT_NS}news_item_title", "")
+        ][:3]
+        trends.append({
+            "keyword": item.findtext("title", ""),
+            "traffic": item.findtext(f"{HT_NS}approx_traffic", ""),
+            "articles": articles,
+        })
+        if len(trends) == ITEM_COUNT:
+            break
+    if not trends:
+        # 항목이 0개면 RSS 형식이 바뀐 것일 가능성이 커서 "결과 없음"이 아니라 실패로 본다
+        raise ValueError("RSS에 항목이 없습니다. 형식이 바뀌었을 수 있습니다.")
+    return trends
+
+
+def load_top_news():
+    root = fetch_xml(TOP_NEWS_URL)
+    news_list = []
+    for item in root.iter("item"):
+        source = item.findtext("source", "")
+        title = item.findtext("title", "")
+        # 제목이 "기사 제목 - 언론사" 형태로 와서 끝의 언론사 이름을 뗀다
+        suffix = f" - {source}"
+        if source and title.endswith(suffix):
+            title = title[: -len(suffix)]
+        # description에 같은 사건을 다룬 기사 목록(<li>)이 들어 있어, 그 수를 "다룬 언론사 수"로 쓴다
+        outlet_count = max(item.findtext("description", "").count("<li>"), 1)
+        news_list.append({
+            "title": title,
+            "source": source,
+            "url": item.findtext("link", ""),
+            "outlet_count": outlet_count,
+            "time": to_kst_text(item.findtext("pubDate", "")),
+        })
+        if len(news_list) == ITEM_COUNT:
+            break
+    if not news_list:
+        raise ValueError("RSS에 항목이 없습니다. 형식이 바뀌었을 수 있습니다.")
+    return news_list
+
+
+def load_section(loader):
+    """(결과, 오류 문구)를 돌려준다. 한 영역이 실패해도 다른 영역은 보여주기 위해서다."""
+    try:
+        return loader(), None
+    except Exception as error:  # 네트워크·형식 오류 모두 화면에 이유를 보여준다
+        return None, f"{type(error).__name__}: {error}"
+
+
+def build_term_pattern(glossary):
+    # 긴 단어부터 맞춰야 "탄핵소추"가 "탄핵"으로 잘못 표시되지 않는다
+    terms = sorted(glossary, key=len, reverse=True)
+    # 영문·숫자로 끝나는 용어는 뒤에 영문·숫자가 이어지면 다른 단어다 (예: "G7"과 차종 "G70")
+    return re.compile("|".join(
+        re.escape(term) + ("(?![0-9A-Za-z])" if re.search(r"[0-9A-Za-z]$", term) else "")
+        for term in terms
+    ))
+
+
+def mark_terms(text, glossary, pattern):
+    """사전에 있는 단어를 누를 수 있는 버튼으로 바꾸고, 나머지는 HTML 이스케이프한다."""
+    parts = []
+    last = 0
+    for match in pattern.finditer(text):
+        parts.append(html.escape(text[last:match.start()]))
+        term = match.group()
+        parts.append(
+            f'<button type="button" class="term" data-term="{html.escape(term)}" '
+            f'data-def="{html.escape(glossary[term])}">{html.escape(term)}</button>'
+        )
+        last = match.end()
+    parts.append(html.escape(text[last:]))
+    return "".join(parts)
+
+
+def render_link(url, label):
+    # RSS에 javascript: 같은 주소가 섞여 들어와도 누를 수 있는 링크가 되지 않게 웹 주소만 허용한다
+    if urlparse(url).scheme not in ("http", "https"):
+        return ""
+    return f'<a href="{html.escape(url)}" target="_blank" rel="noopener">{label}</a>'
+
+
+def render_trends(trends, error, glossary, pattern, new_keywords):
+    if error:
+        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
+    cards = []
+    for rank, trend in enumerate(trends, 1):
+        if trend["articles"]:
+            first = trend["articles"][0]
+            news_html = (
+                f'<p class="title">{mark_terms(first["news_title"], glossary, pattern)}</p>'
+                f'<p class="meta">{html.escape(first["news_source"])} · '
+                f'{render_link(first["news_url"], "기사 보기")}</p>'
+            )
+            for article in trend["articles"][1:]:
+                news_html += (
+                    f'<p class="meta">다른 기사 · {mark_terms(article["news_title"], glossary, pattern)}'
+                    f' · {html.escape(article["news_source"])} · '
+                    f'{render_link(article["news_url"], "기사 보기")}</p>'
+                )
+        else:
+            news_html = '<p class="meta">관련 기사 없음</p>'
+        new_badge = ' <span class="new">NEW</span>' if trend["keyword"] in new_keywords else ""
+        cards.append(
+            f'<article class="card"><p class="rank">{rank}</p><div>'
+            f'<h3>{mark_terms(trend["keyword"], glossary, pattern)}{new_badge}'
+            f' <span class="traffic">검색 {html.escape(trend["traffic"])}</span></h3>'
+            f'{news_html}<p class="def" hidden></p></div></article>'
+        )
+    return "\n".join(cards)
+
+
+def render_top_news(news_list, error, glossary, pattern):
+    if error:
+        return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
+    cards = []
+    for rank, news in enumerate(news_list, 1):
+        # 구글이 묶음 기사를 최대 5개까지만 주는 것으로 보여, 5곳이면 실제로는 더 많을 수 있다
+        count = news["outlet_count"]
+        count_text = f"{count}곳 이상" if count >= 5 else f"{count}곳"
+        cards.append(
+            f'<article class="card"><p class="rank">{rank}</p><div>'
+            f'<p class="title">{mark_terms(news["title"], glossary, pattern)}</p>'
+            f'<p class="meta">{html.escape(news["source"])} · 언론사 {count_text}이 다룸'
+            f' · {html.escape(news["time"])} · {render_link(news["url"], "기사 보기")}</p>'
+            f'<p class="def" hidden></p></div></article>'
+        )
+    return "\n".join(cards)
+
+
+def collect_texts(trends, top_news):
+    """용어를 찾을 글(트렌드 키워드, 기사 제목)을 모은다. 실패한 영역(None)은 건너뛴다."""
+    texts = []
+    for trend in trends or []:
+        texts.append(trend["keyword"])
+        texts.extend(article["news_title"] for article in trend["articles"])
+    texts.extend(news["title"] for news in top_news or [])
+    return texts
+
+
+def find_terms(texts, pattern):
+    """글에 나온 사전 용어를 처음 나온 순서대로, 중복 없이 돌려준다."""
+    found = []
+    for text in texts:
+        for match in pattern.finditer(text):
+            if match.group() not in found:
+                found.append(match.group())
+    return found
+
+
+def render_words(terms, glossary, fetched):
+    if not fetched:
+        return '<p class="error">기사를 가져오지 못해 오늘 나온 단어를 모을 수 없어요.</p>'
+    if not terms:
+        return '<p class="guide">오늘 기사 제목에는 사전에 있는 단어가 없어요.</p>'
+    items = "".join(
+        f"<li><b>{html.escape(term)}</b>: {html.escape(glossary[term])}</li>" for term in terms
+    )
+    return f'<ul class="words">{items}</ul>'
+
+
+def pick_quiz(today_terms, glossary, rng, count=3):
+    """문제 단어는 오늘 나온 용어에서 먼저 고르고, 모자라면 사전 전체에서 채운다.
+    보기는 정답 풀이 1개와 다른 용어의 풀이 2개다."""
+    terms = rng.sample(today_terms, min(count, len(today_terms)))
+    terms += rng.sample([term for term in glossary if term not in terms], count - len(terms))
+    questions = []
+    for term in terms:
+        wrong = rng.sample([other for other in glossary if other != term], 2)
+        choices = [glossary[term]] + [glossary[other] for other in wrong]
+        rng.shuffle(choices)
+        questions.append({"term": term, "choices": choices, "answer": choices.index(glossary[term])})
+    return questions
+
+
+def render_quiz(questions):
+    blocks = []
+    for number, question in enumerate(questions, 1):
+        buttons = "".join(
+            f'<button type="button" class="choice" data-correct="{1 if index == question["answer"] else 0}">'
+            f"{html.escape(choice)}</button>"
+            for index, choice in enumerate(question["choices"])
+        )
+        blocks.append(
+            f'<div class="quiz"><p class="title">{number}. \'{html.escape(question["term"])}\'은(는) 무슨 뜻일까요?</p>'
+            f'{buttons}<p class="result" hidden></p></div>'
+        )
+    return "\n".join(blocks)
+
+
+def load_previous_keywords(today):
+    """오늘보다 앞선 가장 최근 기록을 (날짜, 키워드 집합)으로 돌려준다. 기록이 없으면 None."""
+    dates = sorted(
+        path.stem for path in ARCHIVE_DIR.glob("*.json")
+        if DATE_PATTERN.fullmatch(path.stem) and path.stem < today.isoformat()
+    )
+    if not dates:
+        return None
+    data = json.loads((ARCHIVE_DIR / f"{dates[-1]}.json").read_text(encoding="utf-8"))
+    return dates[-1], set(data["keywords"])
+
+
+def save_archive(today, trends, page):
+    """오늘 키워드와 페이지를 날짜 이름으로 저장하고 보관 목록을 다시 만든다."""
+    ARCHIVE_DIR.mkdir(exist_ok=True)
+    keywords = {"keywords": [trend["keyword"] for trend in trends]}
+    (ARCHIVE_DIR / f"{today}.json").write_text(json.dumps(keywords, ensure_ascii=False), encoding="utf-8")
+    (ARCHIVE_DIR / f"{today}.html").write_text(page, encoding="utf-8")
+    dates = sorted(
+        (path.stem for path in ARCHIVE_DIR.glob("*.html") if DATE_PATTERN.fullmatch(path.stem)),
+        reverse=True,
+    )
+    links = "\n".join(f'<li><a href="{date}.html">{date}</a></li>' for date in dates)
+    (ARCHIVE_DIR / "index.html").write_text(ARCHIVE_INDEX_TEMPLATE.format(links=links), encoding="utf-8")
+
+
+ARCHIVE_INDEX_TEMPLATE = """<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>지난 뉴스</title>
+<style>
+  body {{ margin: 0; background: #f5f5f2; color: #222; font-family: "Malgun Gothic", sans-serif; line-height: 1.8; }}
+  main {{ max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }}
+  a {{ color: #2b6cb0; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ background: #151719; color: #f1f3f5; }}
+    a {{ color: #91caff; }}
+  }}
+</style>
+</head>
+<body>
+<main>
+  <h1>지난 뉴스</h1>
+  <p><a href="../news.html">오늘 뉴스로 돌아가기</a></p>
+  <ul>
+{links}
+  </ul>
+</main>
+</body>
+</html>
+"""
+
+
+PAGE_TEMPLATE = """<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>오늘의 쉬운 뉴스</title>
+<style>
+  body {{ margin: 0; background: #f5f5f2; color: #222; font-family: "Malgun Gothic", sans-serif; line-height: 1.6; }}
+  main {{ max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }}
+  h1 {{ font-size: 1.6rem; margin: 0; }}
+  h2 {{ font-size: 1.15rem; margin: 32px 0 4px; }}
+  h3 {{ font-size: 1.1rem; margin: 0 0 4px; }}
+  .made {{ color: #666; margin: 4px 0 0; }}
+  .guide {{ color: #666; font-size: 0.9rem; margin: 0 0 12px; }}
+  .card {{ display: flex; gap: 12px; background: #fff; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }}
+  .card > div {{ min-width: 0; overflow-wrap: anywhere; }}
+  .rank {{ margin: 0; font-weight: bold; color: #2b6cb0; font-size: 1.2rem; min-width: 1.2em; }}
+  .title {{ margin: 0; }}
+  .meta {{ margin: 4px 0 0; color: #777; font-size: 0.85rem; }}
+  .traffic {{ font-size: 0.8rem; font-weight: normal; color: #c05621; }}
+  .term {{ font: inherit; color: inherit; background: none; border: none; padding: 0; border-bottom: 2px dotted #2b6cb0; cursor: pointer; }}
+  .def {{ margin: 8px 0 0; padding: 8px 10px; background: #ebf4ff; border-radius: 6px; font-size: 0.9rem; }}
+  .error {{ background: #fff5f5; color: #c53030; padding: 12px 16px; border-radius: 10px; }}
+  a {{ color: #2b6cb0; }}
+  .new {{ font-size: 0.7rem; font-weight: bold; color: #fff; background: #c53030; border-radius: 4px; padding: 1px 5px; vertical-align: middle; }}
+  .words, .quiz {{ background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }}
+  .words {{ margin: 0; padding: 12px 16px 12px 36px; }}
+  .words li {{ margin: 4px 0; }}
+  .quiz {{ padding: 14px 16px; margin-bottom: 10px; }}
+  .choice {{ display: block; width: 100%; text-align: left; font: inherit; font-size: 0.9rem; color: inherit; background: #fff; margin-top: 6px; padding: 8px 10px; border: 1px solid #cbd5e0; border-radius: 6px; cursor: pointer; }}
+  .choice.right {{ background: #f0fff4; border-color: #2f855a; }}
+  .choice.wrong {{ background: #fff5f5; border-color: #c53030; }}
+  .result {{ margin: 8px 0 0; font-weight: bold; }}
+  footer {{ margin-top: 24px; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ background: #151719; color: #f1f3f5; }}
+    .card, .words, .quiz {{ background: #23272b; }}
+    .choice {{ background: #2d3238; border-color: #4a5560; }}
+    .choice.right {{ background: #1c3d2a; border-color: #68d391; }}
+    .choice.wrong {{ background: #441e24; border-color: #fc8181; }}
+    .made, .guide, .meta {{ color: #c0c7cf; }}
+    .rank, a {{ color: #91caff; }}
+    .term {{ border-color: #91caff; }}
+    .traffic {{ color: #ffb780; }}
+    .def {{ background: #193753; }}
+    .error {{ background: #441e24; color: #ffb4b4; }}
+  }}
+</style>
+</head>
+<body>
+<main>
+  <h1>오늘의 쉬운 뉴스</h1>
+  <p class="made">{made_at} 기준</p>
+
+  <h2>오늘 사람들이 많이 찾은 것</h2>
+  <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
+  {new_note}
+  {trends_html}
+
+  <h2>알아 두면 좋은 주요 뉴스</h2>
+  <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요.</p>
+  {top_news_html}
+
+  <h2>오늘 기사에 나온 단어</h2>
+  <p class="guide">뉴스를 다 안 읽어도 단어 뜻만 알아 두면 돼요.</p>
+  {words_html}
+
+  <h2>오늘의 단어 퀴즈</h2>
+  <p class="guide">뜻이 맞는 보기를 눌러 보세요.</p>
+  {quiz_html}
+  <footer class="meta">출처: 구글 트렌드(한국), 구글 뉴스(한국판) · 용어 풀이 {term_count}개{archive_link}</footer>
+</main>
+<script>
+  // 보기를 누르면 그 문제의 보기를 모두 잠그고, 정답은 초록색·고른 오답은 빨간색으로 보여준다
+  document.addEventListener("click", function (event) {{
+    var choice = event.target.closest(".choice");
+    if (!choice) return;
+    var quiz = choice.closest(".quiz");
+    quiz.querySelectorAll(".choice").forEach(function (button) {{
+      button.disabled = true;
+      if (button.dataset.correct === "1") button.classList.add("right");
+    }});
+    var correct = choice.dataset.correct === "1";
+    if (!correct) choice.classList.add("wrong");
+    var result = quiz.querySelector(".result");
+    result.textContent = correct ? "정답이에요!" : "아쉬워요. 초록색 보기가 정답이에요.";
+    result.hidden = false;
+  }});
+</script>
+<script>
+  // 단어를 누르면 같은 카드 아래에 풀이를 보여주고, 같은 단어를 다시 누르면 닫는다
+  document.addEventListener("click", function (event) {{
+    var term = event.target.closest(".term");
+    if (!term) return;
+    var box = term.closest(".card").querySelector(".def");
+    var text = term.dataset.term + ": " + term.dataset.def;
+    if (!box.hidden && box.textContent === text) {{
+      box.hidden = true;
+      return;
+    }}
+    box.textContent = text;
+    box.hidden = false;
+  }});
+</script>
+</body>
+</html>
+"""
+
+
+def main():
+    parser = argparse.ArgumentParser(description="오늘의 쉬운 뉴스 페이지를 만듭니다.")
+    parser.add_argument("--no-open", action="store_true", help="브라우저를 열지 않고 파일만 만듭니다.")
+    args = parser.parse_args()
+
+    # 용어 사전은 필수 파일이라, 없거나 깨졌으면 조용히 넘어가지 않고 여기서 멈춘다
+    glossary = json.loads(GLOSSARY_PATH.read_text(encoding="utf-8"))
+    pattern = build_term_pattern(glossary)
+
+    now = datetime.now(KST)
+    today = now.date()
+    trends, trends_error = load_section(load_trends)
+    top_news, top_news_error = load_section(load_top_news)
+    previous, previous_error = load_section(lambda: load_previous_keywords(today))
+
+    new_keywords = set()
+    new_note = ""
+    if previous_error:
+        new_note = f'<p class="guide">지난 기록을 읽지 못해 NEW 표시는 건너뛰었어요: {html.escape(previous_error)}</p>'
+    elif previous and trends:
+        previous_date, previous_keywords = previous
+        new_keywords = {trend["keyword"] for trend in trends} - previous_keywords
+        new_note = f'<p class="guide">NEW는 지난 기록({previous_date})에는 없던 키워드예요.</p>'
+
+    today_terms = find_terms(collect_texts(trends, top_news), pattern)
+    # 같은 날은 몇 번을 실행해도 같은 퀴즈가 나오도록 날짜로 무작위 순서를 고정한다
+    questions = pick_quiz(today_terms, glossary, random.Random(today.isoformat()))
+    page_values = {
+        "term_count": len(glossary),
+        "made_at": now.strftime("%Y년 %m월 %d일 %H:%M"),
+        "new_note": new_note,
+        "trends_html": render_trends(trends, trends_error, glossary, pattern, new_keywords),
+        "top_news_html": render_top_news(top_news, top_news_error, glossary, pattern),
+        "words_html": render_words(today_terms, glossary, trends is not None or top_news is not None),
+        "quiz_html": render_quiz(questions),
+    }
+
+    # 실패한 결과로 그날 보관본과 키워드 기록을 덮어쓰지 않도록, 둘 다 성공했을 때만 보관한다
+    if trends_error or top_news_error:
+        archive_message = "건너뜀 (가져오기 실패)"
+    else:
+        save_archive(today, trends, PAGE_TEMPLATE.format(
+            archive_link=' · <a href="index.html">지난 뉴스 보기</a>', **page_values))
+        archive_message = str(ARCHIVE_DIR / f"{today}.html")
+
+    has_archive = (ARCHIVE_DIR / "index.html").exists()
+    page = PAGE_TEMPLATE.format(
+        archive_link=' · <a href="archive/index.html">지난 뉴스 보기</a>' if has_archive else "",
+        **page_values,
+    )
+    OUTPUT_PATH.write_text(page, encoding="utf-8")
+
+    print(f"트렌드: {'실패 - ' + trends_error if trends_error else f'{len(trends)}개'}")
+    print(f"주요 뉴스: {'실패 - ' + top_news_error if top_news_error else f'{len(top_news)}개'}")
+    print(f"NEW 키워드: {len(new_keywords)}개" + (f" (지난 기록 읽기 실패 - {previous_error})" if previous_error else ""))
+    print(f"저장: {OUTPUT_PATH}")
+    print(f"보관: {archive_message}")
+    if not args.no_open:
+        webbrowser.open(OUTPUT_PATH.as_uri())
+
+
+if __name__ == "__main__":
+    main()

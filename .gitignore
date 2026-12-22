@@ -1,0 +1,9 @@
+# 실행할 때마다 새로 만들어지는 결과물 (archive에는 언론사 기사 제목이 쌓인다)
+news.html
+archive/
+
+# 파이썬 캐시
+__pycache__/
+
+# VS Code 확장(Java→Azure 이전)이 만든 폴더. 이 프로젝트와 무관하다
+.github/modernize/

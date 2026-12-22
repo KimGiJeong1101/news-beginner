@@ -1,0 +1,12 @@
+<rss xmlns:ht="https://trends.google.com/trending/rss"><channel>
+  <item>
+    <title>국제 회의</title>
+    <ht:approx_traffic>500+</ht:approx_traffic>
+    <ht:news_item>
+      <ht:news_item_title>G7 정상회의 개막</ht:news_item_title>
+      <ht:news_item_source>예시일보</ht:news_item_source>
+      <ht:news_item_url>https://example.org/1</ht:news_item_url>
+    </ht:news_item>
+  </item>
+  <item><title>청약</title><ht:approx_traffic>200+</ht:approx_traffic></item>
+</channel></rss>
