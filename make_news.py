@@ -369,16 +369,27 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>오늘의 쉬운 뉴스</title>
 <style>
-  body {{ margin: 0; background: #f5f5f2; color: #222; font-family: "Malgun Gothic", sans-serif; line-height: 1.6; }}
-  main {{ max-width: 680px; margin: 0 auto; padding: 24px 16px 48px; }}
-  h1 {{ font-size: 1.6rem; margin: 0; }}
-  h2 {{ font-size: 1.15rem; margin: 32px 0 4px; }}
-  h3 {{ font-size: 1.1rem; margin: 0 0 4px; }}
-  .made {{ color: #666; margin: 4px 0 0; }}
-  .guide {{ color: #666; font-size: 0.9rem; margin: 0 0 12px; }}
-  .card {{ display: flex; gap: 12px; background: #fff; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }}
+  body {{ margin: 0; background: #eef1f5; color: #1f2933; font-family: "Malgun Gothic", sans-serif; line-height: 1.6; word-break: keep-all; }}
+  .wrap {{ max-width: 1200px; margin: 0 auto; padding-left: 20px; padding-right: 20px; }}
+  .masthead {{ background: #1e2a3a; color: #fff; }}
+  .masthead .wrap {{ padding-top: 22px; padding-bottom: 16px; }}
+  main {{ padding-top: 20px; padding-bottom: 48px; }}
+  h1 {{ font-size: 1.7rem; margin: 0; }}
+  h2 {{ font-size: 1.1rem; margin: 0; }}
+  h3 {{ font-size: 1.05rem; margin: 0 0 4px; }}
+  .made {{ color: #b8c4d4; margin: 2px 0 0; font-size: 0.9rem; }}
+  .guide {{ color: #666; font-size: 0.85rem; margin: 0 0 4px; }}
+  /* 넓은 화면은 뉴스 본문과 단어·퀴즈 사이드바로 나눈다. 영역마다 길이가 날마다 달라
+     여러 칸 격자로 놓으면 짧은 칸 아래가 비어서, 뉴스는 본문 한 칸에 세로로 이어 둔다 */
+  .board, .feed, .side, .pair {{ display: grid; gap: 16px; align-items: start; }}
+  .panel {{ background: #fff; border-radius: 12px; border-top: 4px solid var(--bar); box-shadow: 0 1px 3px rgba(0,0,0,0.06); padding: 14px 18px 10px; min-width: 0; }}
+  .panel > summary {{ margin-bottom: 4px; }}
+  .card {{ display: flex; gap: 12px; padding: 12px 0; border-top: 1px solid #e6e9ee; }}
   .card > div {{ min-width: 0; overflow-wrap: anywhere; }}
-  .rank {{ margin: 0; font-weight: bold; color: #2b6cb0; font-size: 1.2rem; min-width: 1.2em; }}
+  .rank {{ margin: 0; font-weight: bold; color: var(--bar); font-size: 1.15rem; min-width: 1.2em; }}
+  /* 주요 뉴스 1위는 오늘 가장 먼저 볼 기사라 크게 보여준다 */
+  #top .card:first-of-type .title {{ font-size: 1.3rem; font-weight: bold; line-height: 1.45; }}
+  #top .card:first-of-type .rank {{ font-size: 1.8rem; line-height: 1.2; }}
   .title {{ margin: 0; }}
   .meta {{ margin: 4px 0 0; color: #595959; font-size: 0.85rem; }}
   .traffic {{ font-size: 0.8rem; font-weight: normal; color: #c05621; }}
@@ -393,23 +404,20 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .error {{ background: #fff5f5; color: #c53030; padding: 12px 16px; border-radius: 10px; }}
   a {{ color: #2b6cb0; }}
   .new {{ font-size: 0.7rem; font-weight: bold; color: #fff; background: #c53030; border-radius: 4px; padding: 1px 5px; vertical-align: middle; }}
-  .words, .quiz {{ background: #fff; border-radius: 10px; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }}
-  .words {{ margin: 0; padding: 12px 16px 12px 36px; }}
-  .words li {{ margin: 4px 0; }}
-  .quiz {{ padding: 14px 16px; margin-bottom: 10px; }}
+  .words {{ margin: 0; padding: 4px 0 4px 18px; font-size: 0.92rem; }}
+  .words li {{ margin: 6px 0; }}
+  .quiz {{ padding: 12px 0; border-top: 1px solid #e6e9ee; }}
   .choice {{ display: block; width: 100%; text-align: left; font: inherit; font-size: 0.9rem; color: inherit; background: #fff; margin-top: 6px; padding: 8px 10px; border: 1px solid #cbd5e0; border-radius: 6px; cursor: pointer; }}
   .choice.right {{ background: #f0fff4; border-color: #2f855a; }}
   .choice.wrong {{ background: #fff5f5; border-color: #c53030; }}
   .result {{ margin: 8px 0 0; font-weight: bold; }}
   footer {{ margin-top: 24px; }}
-  .toc {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 16px 0 0; }}
-  .toc a {{ font-size: 0.85rem; text-decoration: none; padding: 4px 10px; border-radius: 999px; background: #e2e8f0; color: #2d3748; }}
+  .toc {{ display: flex; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; }}
+  .toc a {{ font-size: 0.85rem; text-decoration: none; padding: 4px 12px; border-radius: 999px; background: rgba(255,255,255,0.12); color: #fff; }}
+  .toc a:hover {{ background: rgba(255,255,255,0.25); }}
   summary {{ cursor: pointer; }}
   summary h2 {{ display: inline; }}
-  main > details {{ margin-top: 28px; }}
-  details > .guide {{ margin-top: 4px; }}
-  /* 영역마다 제목 왼쪽 띠 색을 달리해 지금 어느 영역을 보는지 알 수 있게 한다 */
-  main > details > summary {{ border-left: 5px solid var(--bar); padding-left: 10px; }}
+  /* 영역마다 위쪽 띠와 순위 숫자 색을 달리해 지금 어느 영역을 보는지 알 수 있게 한다 */
   #top {{ --bar: #2b6cb0; }}
   #economy {{ --bar: #2f855a; }}
   #nation {{ --bar: #6b46c1; }}
@@ -418,12 +426,23 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   #words {{ --bar: #319795; }}
   #quiz {{ --bar: #d69e2e; }}
   .summary {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.88rem; color: #444; }}
+  /* 좁은 화면은 HTML 순서대로 한 줄로 쌓이고, 중간 폭부터 경제·정치를 나란히 둔다.
+     둘 다 기사 수가 같아 높이가 비슷하므로, 여기서는 높이를 맞춰 아래 끝을 가지런히 한다 */
+  @media (min-width: 760px) {{
+    .pair {{ grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }}
+  }}
+  /* 사이드바는 스크롤해도 화면에 붙어 따라오게 하고, 화면보다 길면 사이드바 안에서 스크롤한다 */
+  @media (min-width: 1100px) {{
+    .board {{ grid-template-columns: minmax(0, 1fr) 340px; }}
+    .side {{ position: sticky; top: 16px; max-height: calc(100vh - 32px); overflow-y: auto; }}
+  }}
   @media (prefers-color-scheme: dark) {{
-    .toc a {{ background: #2d3238; color: #e2e8f0; }}
+    .masthead {{ background: #0f1620; }}
     .more summary {{ color: #91caff; }}
     .summary {{ color: #d5dbe1; }}
     body {{ background: #151719; color: #f1f3f5; }}
-    .card, .words, .quiz {{ background: #23272b; }}
+    .panel {{ background: #23272b; }}
+    .card, .quiz {{ border-color: #343a40; }}
     .choice {{ background: #2d3238; border-color: #4a5560; }}
     .choice.right {{ background: #1c3d2a; border-color: #68d391; }}
     .choice.wrong {{ background: #441e24; border-color: #fc8181; }}
@@ -437,49 +456,58 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-<main>
+<header class="masthead"><div class="wrap">
   <h1>오늘의 쉬운 뉴스</h1>
   <p class="made">{made_at} 기준</p>
 
   <nav class="toc">
     <a href="#top">주요 뉴스</a><a href="#economy">경제</a><a href="#nation">정치·사회</a><a href="#it">IT·개발</a><a href="#trends">많이 찾은 것</a><a href="#words">오늘의 단어</a><a href="#quiz">퀴즈</a>
   </nav>
-
-  <details open id="top"><summary><h2>알아 두면 좋은 주요 뉴스</h2></summary>
+</div></header>
+<main class="wrap">
+  <div class="board">
+  <div class="feed">
+  <details open class="panel" id="top"><summary><h2>알아 두면 좋은 주요 뉴스</h2></summary>
   <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요. 제목을 누르면 기사가, 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
   {top_news_html}
   </details>
 
-  <details open id="economy"><summary><h2>경제</h2></summary>
+  <div class="pair">
+  <details open class="panel" id="economy"><summary><h2>경제</h2></summary>
   <p class="guide">돈·물가·주식·부동산처럼 지갑과 이어지는 뉴스예요.</p>
   {economy_html}
   </details>
 
-  <details open id="nation"><summary><h2>정치·사회</h2></summary>
+  <details open class="panel" id="nation"><summary><h2>정치·사회</h2></summary>
   <p class="guide">국회·정부·법원 소식이 대부분이에요. 사회 뉴스도 조금 섞여요.</p>
   {nation_html}
   </details>
+  </div>
 
-  <details open id="it"><summary><h2>IT·개발 동향</h2></summary>
+  <details open class="panel" id="it"><summary><h2>IT·개발 동향</h2></summary>
   <p class="guide">긱뉴스 최신 글이에요. 요약만 읽어도 흐름을 알 수 있어요.</p>
   {geeknews_html}
   </details>
 
-  <details open id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
+  <details open class="panel" id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
   <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 연예·스포츠가 많아 가볍게 보면 돼요.</p>
   {new_note}
   {trends_html}
   </details>
+  </div>
 
-  <details open id="words"><summary><h2>오늘 기사에 나온 단어</h2></summary>
+  <aside class="side">
+  <details open class="panel" id="words"><summary><h2>오늘 기사에 나온 단어</h2></summary>
   <p class="guide">뉴스를 다 안 읽어도 단어 뜻만 알아 두면 돼요.</p>
   {words_html}
   </details>
 
-  <details open id="quiz"><summary><h2>오늘의 단어 퀴즈</h2></summary>
+  <details open class="panel" id="quiz"><summary><h2>오늘의 단어 퀴즈</h2></summary>
   <p class="guide">뜻이 맞는 보기를 눌러 보세요.</p>
   {quiz_html}
   </details>
+  </aside>
+  </div>
   <footer class="meta">출처: 구글 트렌드(한국), 구글 뉴스(한국판), 긱뉴스 · 용어 풀이 {term_count}개{archive_link}</footer>
 </main>
 <script>
