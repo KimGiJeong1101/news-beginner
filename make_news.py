@@ -144,15 +144,16 @@ def build_term_pattern(glossary):
 
 
 def mark_terms(text, glossary, pattern):
-    """사전에 있는 단어를 누를 수 있는 버튼으로 바꾸고, 나머지는 HTML 이스케이프한다."""
+    """사전에 있는 단어를 누를 수 있는 글자로 바꾸고, 나머지는 HTML 이스케이프한다."""
     parts = []
     last = 0
     for match in pattern.finditer(text):
         parts.append(html.escape(text[last:match.start()]))
         term = match.group()
+        # 제목 전체가 링크라서 버튼은 링크 안에 넣을 수 없다. span에 버튼 역할을 주고, 누를 때 링크 이동은 스크립트가 막는다
         parts.append(
-            f'<button type="button" class="term" data-term="{html.escape(term)}" '
-            f'data-def="{html.escape(glossary[term])}">{html.escape(term)}</button>'
+            f'<span class="term" role="button" tabindex="0" data-term="{html.escape(term)}" '
+            f'data-def="{html.escape(glossary[term])}">{html.escape(term)}</span>'
         )
         last = match.end()
     parts.append(html.escape(text[last:]))
@@ -166,6 +167,12 @@ def render_link(url, label):
     return f'<a href="{html.escape(url)}" target="_blank" rel="noopener">{label}</a>'
 
 
+def render_title(url, title, glossary, pattern):
+    """제목을 누르면 기사가 열리게 한다. 쓸 수 없는 주소면 제목만 글자로 둔다."""
+    marked = mark_terms(title, glossary, pattern)
+    return render_link(url, marked) or marked
+
+
 def render_trends(trends, error, glossary, pattern, new_keywords):
     if error:
         return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
@@ -174,15 +181,20 @@ def render_trends(trends, error, glossary, pattern, new_keywords):
         if trend["articles"]:
             first = trend["articles"][0]
             news_html = (
-                f'<p class="title">{mark_terms(first["news_title"], glossary, pattern)}</p>'
-                f'<p class="meta">{html.escape(first["news_source"])} · '
-                f'{render_link(first["news_url"], "기사 보기")}</p>'
+                f'<p class="title">{render_title(first["news_url"], first["news_title"], glossary, pattern)}</p>'
+                f'<p class="meta">{html.escape(first["news_source"])}</p>'
             )
-            for article in trend["articles"][1:]:
+            others = trend["articles"][1:]
+            if others:
+                # 카드마다 기사가 3개씩 보이면 화면이 빽빽해져, 대표 기사만 보이고 나머지는 접어 둔다
+                items = "".join(
+                    f'<li>{render_title(article["news_url"], article["news_title"], glossary, pattern)}'
+                    f' <span class="meta">{html.escape(article["news_source"])}</span></li>'
+                    for article in others
+                )
                 news_html += (
-                    f'<p class="meta">다른 기사 · {mark_terms(article["news_title"], glossary, pattern)}'
-                    f' · {html.escape(article["news_source"])} · '
-                    f'{render_link(article["news_url"], "기사 보기")}</p>'
+                    f'<details class="more"><summary>관련 기사 {len(others)}개 더</summary>'
+                    f'<ul>{items}</ul></details>'
                 )
         else:
             news_html = '<p class="meta">관련 기사 없음</p>'
@@ -201,14 +213,17 @@ def render_top_news(news_list, error, glossary, pattern):
         return f'<p class="error">가져오기 실패: {html.escape(error)}</p>'
     cards = []
     for rank, news in enumerate(news_list, 1):
-        # 구글이 묶음 기사를 최대 5개까지만 주는 것으로 보여, 5곳이면 실제로는 더 많을 수 있다
-        count = news["outlet_count"]
-        count_text = f"{count}곳 이상" if count >= 5 else f"{count}곳"
+        meta = [html.escape(news["source"])]
+        # 구글은 묶음 기사를 최대 5개까지만 줘서 5곳이면 정확한 수를 모르고, 거의 모든 기사가 5곳이라
+        # 늘 같은 문구만 반복된다. 그래서 5곳보다 적을 때만 수를 보여준다
+        if news["outlet_count"] < 5:
+            meta.append(f'언론사 {news["outlet_count"]}곳이 다룸')
+        if news["time"]:
+            meta.append(html.escape(news["time"]))
         cards.append(
             f'<article class="card"><p class="rank">{rank}</p><div>'
-            f'<p class="title">{mark_terms(news["title"], glossary, pattern)}</p>'
-            f'<p class="meta">{html.escape(news["source"])} · 언론사 {count_text}이 다룸'
-            f' · {html.escape(news["time"])} · {render_link(news["url"], "기사 보기")}</p>'
+            f'<p class="title">{render_title(news["url"], news["title"], glossary, pattern)}</p>'
+            f'<p class="meta">{" · ".join(meta)}</p>'
             f'<p class="def" hidden></p></div></article>'
         )
     return "\n".join(cards)
@@ -223,9 +238,9 @@ def render_geeknews(posts, error, glossary, pattern):
         summary = f'<ul class="summary">{lines}</ul>' if lines else ""
         cards.append(
             f'<article class="card"><p class="rank">{rank}</p><div>'
-            f'<p class="title">{mark_terms(post["title"], glossary, pattern)}</p>'
+            f'<p class="title">{render_title(post["url"], post["title"], glossary, pattern)}</p>'
             f"{summary}"
-            f'<p class="meta">긱뉴스 · {html.escape(post["time"])} · {render_link(post["url"], "자세히 보기")}</p>'
+            f'<p class="meta">긱뉴스{" · " + html.escape(post["time"]) if post["time"] else ""}</p>'
             f'<p class="def" hidden></p></div></article>'
         )
     return "\n".join(cards)
@@ -365,9 +380,15 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .card > div {{ min-width: 0; overflow-wrap: anywhere; }}
   .rank {{ margin: 0; font-weight: bold; color: #2b6cb0; font-size: 1.2rem; min-width: 1.2em; }}
   .title {{ margin: 0; }}
-  .meta {{ margin: 4px 0 0; color: #777; font-size: 0.85rem; }}
+  .meta {{ margin: 4px 0 0; color: #595959; font-size: 0.85rem; }}
   .traffic {{ font-size: 0.8rem; font-weight: normal; color: #c05621; }}
-  .term {{ font: inherit; color: inherit; background: none; border: none; padding: 0; border-bottom: 2px dotted #2b6cb0; cursor: pointer; }}
+  .term {{ border-bottom: 2px dotted #2b6cb0; cursor: pointer; }}
+  .title a, .more a {{ color: inherit; text-decoration: none; }}
+  .title a:hover, .more a:hover {{ text-decoration: underline; }}
+  .more {{ margin: 6px 0 0; }}
+  .more summary {{ font-size: 0.85rem; color: #2b6cb0; }}
+  .more ul {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; }}
+  .more li {{ margin: 4px 0; }}
   .def {{ margin: 8px 0 0; padding: 8px 10px; background: #ebf4ff; border-radius: 6px; font-size: 0.9rem; }}
   .error {{ background: #fff5f5; color: #c53030; padding: 12px 16px; border-radius: 10px; }}
   a {{ color: #2b6cb0; }}
@@ -385,11 +406,21 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .toc a {{ font-size: 0.85rem; text-decoration: none; padding: 4px 10px; border-radius: 999px; background: #e2e8f0; color: #2d3748; }}
   summary {{ cursor: pointer; }}
   summary h2 {{ display: inline; }}
-  details {{ margin-top: 28px; }}
+  main > details {{ margin-top: 28px; }}
   details > .guide {{ margin-top: 4px; }}
+  /* 영역마다 제목 왼쪽 띠 색을 달리해 지금 어느 영역을 보는지 알 수 있게 한다 */
+  main > details > summary {{ border-left: 5px solid var(--bar); padding-left: 10px; }}
+  #top {{ --bar: #2b6cb0; }}
+  #economy {{ --bar: #2f855a; }}
+  #nation {{ --bar: #6b46c1; }}
+  #it {{ --bar: #dd6b20; }}
+  #trends {{ --bar: #718096; }}
+  #words {{ --bar: #319795; }}
+  #quiz {{ --bar: #d69e2e; }}
   .summary {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.88rem; color: #444; }}
   @media (prefers-color-scheme: dark) {{
     .toc a {{ background: #2d3238; color: #e2e8f0; }}
+    .more summary {{ color: #91caff; }}
     .summary {{ color: #d5dbe1; }}
     body {{ background: #151719; color: #f1f3f5; }}
     .card, .words, .quiz {{ background: #23272b; }}
@@ -411,17 +442,11 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <p class="made">{made_at} 기준</p>
 
   <nav class="toc">
-    <a href="#trends">많이 찾은 것</a><a href="#top">주요 뉴스</a><a href="#economy">경제</a><a href="#nation">정치·사회</a><a href="#it">IT·개발</a><a href="#words">오늘의 단어</a><a href="#quiz">퀴즈</a>
+    <a href="#top">주요 뉴스</a><a href="#economy">경제</a><a href="#nation">정치·사회</a><a href="#it">IT·개발</a><a href="#trends">많이 찾은 것</a><a href="#words">오늘의 단어</a><a href="#quiz">퀴즈</a>
   </nav>
 
-  <details open id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
-  <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
-  {new_note}
-  {trends_html}
-  </details>
-
   <details open id="top"><summary><h2>알아 두면 좋은 주요 뉴스</h2></summary>
-  <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요.</p>
+  <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요. 제목을 누르면 기사가, 점선 밑줄 단어를 누르면 뜻이 나와요.</p>
   {top_news_html}
   </details>
 
@@ -438,6 +463,12 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <details open id="it"><summary><h2>IT·개발 동향</h2></summary>
   <p class="guide">긱뉴스 최신 글이에요. 요약만 읽어도 흐름을 알 수 있어요.</p>
   {geeknews_html}
+  </details>
+
+  <details open id="trends"><summary><h2>오늘 사람들이 많이 찾은 것</h2></summary>
+  <p class="guide">구글에서 검색이 갑자기 늘어난 키워드예요. 연예·스포츠가 많아 가볍게 보면 돼요.</p>
+  {new_note}
+  {trends_html}
   </details>
 
   <details open id="words"><summary><h2>오늘 기사에 나온 단어</h2></summary>
@@ -481,6 +512,8 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   document.addEventListener("click", function (event) {{
     var term = event.target.closest(".term");
     if (!term) return;
+    // 단어는 제목 링크 안에 있어서, 막지 않으면 풀이 대신 기사가 열린다
+    event.preventDefault();
     var box = term.closest(".card").querySelector(".def");
     var text = term.dataset.term + ": " + term.dataset.def;
     if (!box.hidden && box.textContent === text) {{
@@ -489,6 +522,13 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
     }}
     box.textContent = text;
     box.hidden = false;
+  }});
+  // 단어는 span이라 키보드로 누를 수 없으므로, Enter·Space를 누르면 클릭처럼 동작하게 한다
+  document.addEventListener("keydown", function (event) {{
+    if (!event.target.classList.contains("term")) return;
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    event.target.click();
   }});
 </script>
 </body>

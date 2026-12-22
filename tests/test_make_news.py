@@ -17,14 +17,14 @@ class NewsTests(unittest.TestCase):
         # 짧은 단어를 먼저 넣어 정렬이 빠지면 실패하게 한다.
         glossary = {"탄핵": "절차", "탄핵소추": "요구"}
         result = make_news.mark_terms("탄핵소추", glossary, make_news.build_term_pattern(glossary))
-        self.assertEqual(result.count("<button"), 1)
-        self.assertIn(">탄핵소추</button>", result)
+        self.assertEqual(result.count('class="term"'), 1)
+        self.assertIn(">탄핵소추</span>", result)
 
     def test_escape(self):
         glossary = {"금리": "이자율"}
         result = make_news.mark_terms("<금리 &", glossary, make_news.build_term_pattern(glossary))
-        self.assertTrue(result.startswith("&lt;<button"))
-        self.assertTrue(result.endswith("</button> &amp;"))
+        self.assertTrue(result.startswith('&lt;<span class="term"'))
+        self.assertTrue(result.endswith("</span> &amp;"))
 
     @patch("make_news.fetch_xml")
     def test_top_news(self, fetch):
@@ -45,8 +45,8 @@ class NewsTests(unittest.TestCase):
         # 영문·숫자 용어 뒤에 숫자가 붙은 다른 단어(G70)는 표시하지 않는다.
         glossary = {"G7": "모임"}
         pattern = make_news.build_term_pattern(glossary)
-        self.assertNotIn("<button", make_news.mark_terms("제네시스 G70 공개", glossary, pattern))
-        self.assertIn(">G7</button>", make_news.mark_terms("G7 정상회의", glossary, pattern))
+        self.assertNotIn('class="term"', make_news.mark_terms("제네시스 G70 공개", glossary, pattern))
+        self.assertIn(">G7</span>", make_news.mark_terms("G7 정상회의", glossary, pattern))
 
     @patch("make_news.fetch_xml")
     def test_trend_articles(self, fetch):
@@ -100,6 +100,45 @@ class NewsTests(unittest.TestCase):
         # 요약이 없는 글에는 빈 목록을 만들지 않는다.
         self.assertEqual(html_text.count('<ul class="summary">'), 1)
         self.assertIn("가져오기 실패: 오류", make_news.render_geeknews(None, "오류", {}, None))
+
+    def test_render_title(self):
+        # 제목은 링크가 되고, 쓸 수 없는 주소면 링크 없이 글자만 남는다.
+        glossary = {"금리": "이자율"}
+        pattern = make_news.build_term_pattern(glossary)
+        linked = make_news.render_title("https://e.org/a", "금리 동결", glossary, pattern)
+        self.assertTrue(linked.startswith('<a href="https://e.org/a"'))
+        self.assertIn('class="term"', linked)
+        plain = make_news.render_title("javascript:alert(1)", "금리 동결", glossary, pattern)
+        self.assertNotIn("<a ", plain)
+        self.assertIn('class="term"', plain)
+
+    def test_render_top_news_outlet_count(self):
+        # 언론사 수는 5곳보다 적을 때만 보여준다(5곳은 거의 모든 기사라 정보가 없다).
+        news = [
+            {"title": "a", "source": "s", "url": "", "outlet_count": 5, "time": "12/22 10:00"},
+            {"title": "b", "source": "s", "url": "", "outlet_count": 2, "time": ""},
+        ]
+        html_text = make_news.render_top_news(news, None, {}, make_news.build_term_pattern({"x": "y"}))
+        self.assertNotIn("5곳", html_text)
+        self.assertIn("언론사 2곳이 다룸", html_text)
+        self.assertNotIn("기사 보기", html_text)
+
+    def test_render_trends_folds_other_articles(self):
+        # 대표 기사만 보이고, 나머지 기사는 "관련 기사 N개 더" 안에 접어 둔다.
+        def article(title):
+            return {"news_title": title, "news_source": "s", "news_url": "https://e.org/" + title}
+
+        trends = [
+            {"keyword": "k1", "traffic": "1+", "articles": [article("t1"), article("t2"), article("t3")]},
+            {"keyword": "k2", "traffic": "1+", "articles": [article("t4")]},
+        ]
+        html_text = make_news.render_trends(trends, None, {}, make_news.build_term_pattern({"x": "y"}), set())
+        self.assertEqual(html_text.count('<details class="more">'), 1)
+        self.assertIn("관련 기사 2개 더", html_text)
+        folded = html_text.split('<details class="more">')[1]
+        self.assertIn(">t2</a>", folded)
+        self.assertIn(">t3</a>", folded)
+        self.assertNotIn(">t1</a>", folded)
 
     def test_collect_texts_many_sections(self):
         texts = make_news.collect_texts(None, [{"title": "경제"}], None, [{"title": "IT"}])
