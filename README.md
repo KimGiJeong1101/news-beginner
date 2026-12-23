@@ -35,6 +35,23 @@ python make_news.py
 브라우저를 열지 않고 파일만 만들려면 `python make_news.py --no-open`을 실행하세요.
 뉴스를 가져오지 못한 영역에는 "가져오기 실패"와 이유가 표시됩니다.
 
+## 매일 아침 자동 실행
+
+윈도우 작업 스케줄러에 `news_beginner_daily` 작업을 등록해 두면 매일 오전 8시에 `run.bat`이 실행되고 브라우저가 열립니다.
+
+- 로그인해 있을 때만 실행됩니다. 8시에 PC가 꺼져 있었으면 켜고 로그인한 뒤 바로 한 번 실행됩니다.
+- 실패하면 `run.bat` 창이 오류 내용을 보여 준 채 멈춰 있습니다.
+- 작업 스케줄러 설정은 PC마다 따로라서, 다른 PC에서는 다시 등록해야 합니다. PowerShell에서 아래를 실행하세요(폴더 경로는 그 PC에 맞게 바꿉니다).
+
+```powershell
+$action  = New-ScheduledTaskAction -Execute "cmd.exe" -Argument '/c "C:\Users\KJ_KIM\Desktop\news_beginner\run.bat"'
+$trigger = New-ScheduledTaskTrigger -Daily -At 8:00
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
+Register-ScheduledTask -TaskName "news_beginner_daily" -Action $action -Trigger $trigger -Settings $settings -Description "오늘의 쉬운 뉴스 매일 아침 자동 실행"
+```
+
+- 끄려면 `Unregister-ScheduledTask -TaskName "news_beginner_daily"`를 실행합니다.
+
 ## 지난 뉴스 보관
 
 모든 영역을 가져오는 데 성공하면 `archive` 폴더에 날짜별 페이지(`2026-12-22.html`)와 그날 키워드 기록(`2026-12-22.json`)이 저장됩니다.
