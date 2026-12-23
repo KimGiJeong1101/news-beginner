@@ -275,8 +275,9 @@ def render_others(others, glossary, pattern, open_list):
     )
 
 
-def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_others=True):
-    """앞의 lead개는 크게, 단어 풀이와 다른 언론사 제목까지 보여주고 나머지는 접어 둔다."""
+def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_others=True, previous_titles=None):
+    """앞의 lead개는 크게, 단어 풀이와 다른 언론사 제목까지 보여주고 나머지는 접어 둔다.
+    previous_titles(지난 기록의 제목)가 있으면 지난 기록에 없던 뉴스에 NEW를 붙인다."""
     if error:
         return render_error(error)
     cards = []
@@ -290,7 +291,8 @@ def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_o
             meta.append(html.escape(news["time"]))
         cards.append(
             f'<article class="card lead"><p class="rank">{rank}</p>'
-            f'<p class="title">{render_title(news["url"], news["title"], glossary, pattern)}</p>'
+            f'<p class="title">{render_title(news["url"], news["title"], glossary, pattern)}'
+            f'{new_badge(news, previous_titles)}</p>'
             f'<p class="meta">{" · ".join(meta)}</p>'
             f'{render_defs(news["title"], glossary, pattern)}<p class="def" hidden></p>'
             f'{render_others(news["others"], glossary, pattern, open_others)}</article>'
@@ -298,7 +300,7 @@ def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_o
     rest = news_list[lead:]
     if rest:
         items = "".join(
-            f'<li>{render_title(news["url"], news["title"], glossary, pattern)}'
+            f'<li>{render_title(news["url"], news["title"], glossary, pattern)}{new_badge(news, previous_titles)}'
             f' <span class="meta">{html.escape(news["source"])}</span></li>'
             for news in rest
         )
@@ -306,7 +308,7 @@ def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_o
     return "\n".join(cards)
 
 
-def render_geeknews(posts, error, glossary, pattern):
+def render_geeknews(posts, error, glossary, pattern, previous_titles=None):
     if error:
         return render_error(error)
     post = posts[0]
@@ -314,14 +316,18 @@ def render_geeknews(posts, error, glossary, pattern):
     summary = f'<ul class="summary">{lines}</ul>' if lines else ""
     html_parts = [
         f'<article class="card lead"><p class="rank">1</p>'
-        f'<p class="title">{render_title(post["url"], post["title"], glossary, pattern)}</p>'
+        f'<p class="title">{render_title(post["url"], post["title"], glossary, pattern)}'
+        f'{new_badge(post, previous_titles)}</p>'
         f"{summary}"
         f'<p class="meta">긱뉴스{" · " + html.escape(post["time"]) if post["time"] else ""}</p>'
         f'<p class="def" hidden></p></article>'
     ]
     rest = posts[1:]
     if rest:
-        items = "".join(f'<li>{render_title(other["url"], other["title"], glossary, pattern)}</li>' for other in rest)
+        items = "".join(
+            f'<li>{render_title(other["url"], other["title"], glossary, pattern)}{new_badge(other, previous_titles)}</li>'
+            for other in rest
+        )
         html_parts.append(render_rest(items, len(rest)))
     return "\n".join(html_parts)
 
@@ -382,8 +388,9 @@ def render_quiz(questions):
     return "\n".join(blocks)
 
 
-def load_previous_keywords(today):
-    """오늘보다 앞선 가장 최근 기록을 (날짜, 키워드 집합)으로 돌려준다. 기록이 없으면 None."""
+def load_previous(today):
+    """오늘보다 앞선 가장 최근 기록을 (날짜, 키워드 집합, 뉴스 제목 집합)으로 돌려준다. 기록이 없으면 None.
+    2026-12-23 이전 기록에는 뉴스 제목이 없어서, 그때는 제목 자리에 None을 둔다(빈 집합이면 모든 뉴스가 NEW로 잘못 보인다)."""
     dates = sorted(
         path.stem for path in ARCHIVE_DIR.glob("*.json")
         if DATE_PATTERN.fullmatch(path.stem) and path.stem < today.isoformat()
@@ -391,14 +398,40 @@ def load_previous_keywords(today):
     if not dates:
         return None
     data = json.loads((ARCHIVE_DIR / f"{dates[-1]}.json").read_text(encoding="utf-8"))
-    return dates[-1], set(data["keywords"])
+    titles = set(data["titles"]) if "titles" in data else None
+    return dates[-1], set(data["keywords"]), titles
 
 
-def save_archive(today, trends, page):
-    """오늘 키워드와 페이지를 날짜 이름으로 저장하고 보관 목록을 다시 만든다."""
+def collect_titles(*news_lists):
+    """어제와 비교하려고 보관할 뉴스 제목을 모은다. 구글 뉴스는 묶음 속 다른 언론사 제목까지 담는다."""
+    titles = set()
+    for news_list in news_lists:
+        for news in news_list or []:
+            titles.add(news["title"])
+            # 긱뉴스 글에는 묶음(others)이 없다
+            titles.update(other["title"] for other in news.get("others", []))
+    return titles
+
+
+def is_new(news, previous_titles):
+    """하루가 지나면 같은 사건도 기사 제목이 바뀌어서, 기사 하나가 아니라 묶음 전체로 비교한다.
+    묶음 속 제목 하나라도 지난 기록과 똑같으면 어제도 있던 이야기로 본다."""
+    titles = {news["title"], *(other["title"] for other in news.get("others", []))}
+    return titles.isdisjoint(previous_titles)
+
+
+def new_badge(news, previous_titles):
+    """지난 기록이 없거나 비교할 수 없으면(None) 아무 표시도 하지 않는다."""
+    if previous_titles is None or not is_new(news, previous_titles):
+        return ""
+    return ' <span class="new">NEW</span>'
+
+
+def save_archive(today, trends, titles, page):
+    """오늘 키워드·뉴스 제목과 페이지를 날짜 이름으로 저장하고 보관 목록을 다시 만든다."""
     ARCHIVE_DIR.mkdir(exist_ok=True)
-    keywords = {"keywords": [trend["keyword"] for trend in trends]}
-    (ARCHIVE_DIR / f"{today}.json").write_text(json.dumps(keywords, ensure_ascii=False), encoding="utf-8")
+    record = {"keywords": [trend["keyword"] for trend in trends], "titles": sorted(titles)}
+    (ARCHIVE_DIR / f"{today}.json").write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
     (ARCHIVE_DIR / f"{today}.html").write_text(page, encoding="utf-8")
     dates = sorted(
         (path.stem for path in ARCHIVE_DIR.glob("*.html") if DATE_PATTERN.fullmatch(path.stem)),
@@ -571,6 +604,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <section id="top">
   <h2>오늘 꼭 알 것 3가지</h2>
   <p class="guide">여러 언론사가 함께 다룬 큰 뉴스예요. 어려운 단어 풀이와, 같은 일을 다른 언론사는 어떤 제목으로 썼는지 붙여 뒀어요.</p>
+  {news_note}
   <div class="must">{top_news_html}</div>
   </section>
 
@@ -666,16 +700,31 @@ def main():
     economy, economy_error = load_section(lambda: load_top_news(ECONOMY_URL, SECTION_COUNT))
     nation, nation_error = load_section(lambda: load_top_news(NATION_URL, SECTION_COUNT))
     geeknews, geeknews_error = load_section(load_geeknews)
-    previous, previous_error = load_section(lambda: load_previous_keywords(today))
+    previous, previous_error = load_section(lambda: load_previous(today))
 
     new_keywords = set()
     new_note = ""
+    news_note = ""
+    previous_titles = None
     if previous_error:
         new_note = f'<p class="guide">지난 기록을 읽지 못해 NEW 표시는 건너뛰었어요: {html.escape(previous_error)}</p>'
-    elif previous and trends:
-        previous_date, previous_keywords = previous
-        new_keywords = {trend["keyword"] for trend in trends} - previous_keywords
-        new_note = f'<p class="guide">NEW는 지난 기록({previous_date})에는 없던 키워드예요.</p>'
+        news_note = new_note
+    elif previous:
+        previous_date, previous_keywords, titles = previous
+        if trends:
+            new_keywords = {trend["keyword"] for trend in trends} - previous_keywords
+            new_note = f'<p class="guide">NEW는 지난 기록({previous_date})에는 없던 키워드예요.</p>'
+        if titles is None:
+            news_note = f'<p class="guide">지난 기록({previous_date})에는 뉴스 제목이 없어, 뉴스 NEW 표시는 다음 기록부터 해요.</p>'
+        else:
+            previous_titles = titles
+            if top_news:
+                must = top_news[:MUST_COUNT]
+                fresh = sum(is_new(news, titles) for news in must)
+                news_note = (
+                    f'<p class="guide">지난 기록({previous_date})과 비교하면 {len(must)}개 중 {fresh}개가 새로 올라왔어요. '
+                    f'NEW는 지난 기록에 없던 뉴스예요.</p>'
+                )
 
     news_lists = (top_news, economy, nation, geeknews)
     today_terms = find_terms(collect_texts(trends, *news_lists), pattern)
@@ -685,11 +734,16 @@ def main():
         "term_count": len(glossary),
         "made_at": now.strftime("%Y년 %m월 %d일 %H:%M"),
         "new_note": new_note,
+        "news_note": news_note,
         "trends_html": render_trends(trends, trends_error, glossary, pattern, new_keywords),
-        "top_news_html": render_top_news(top_news, top_news_error, glossary, pattern),
-        "economy_html": render_top_news(economy, economy_error, glossary, pattern, lead=1, open_others=False),
-        "nation_html": render_top_news(nation, nation_error, glossary, pattern, lead=1, open_others=False),
-        "geeknews_html": render_geeknews(geeknews, geeknews_error, glossary, pattern),
+        "top_news_html": render_top_news(top_news, top_news_error, glossary, pattern, previous_titles=previous_titles),
+        "economy_html": render_top_news(
+            economy, economy_error, glossary, pattern, lead=1, open_others=False, previous_titles=previous_titles
+        ),
+        "nation_html": render_top_news(
+            nation, nation_error, glossary, pattern, lead=1, open_others=False, previous_titles=previous_titles
+        ),
+        "geeknews_html": render_geeknews(geeknews, geeknews_error, glossary, pattern, previous_titles=previous_titles),
         "quiz_html": render_quiz(questions),
     }
 
@@ -698,7 +752,7 @@ def main():
     if any(errors):
         archive_message = "건너뜀 (가져오기 실패)"
     else:
-        save_archive(today, trends, PAGE_TEMPLATE.format(
+        save_archive(today, trends, collect_titles(*news_lists), PAGE_TEMPLATE.format(
             archive_link=' · <a href="index.html">지난 뉴스 보기</a>', **page_values))
         archive_message = str(ARCHIVE_DIR / f"{today}.html")
 

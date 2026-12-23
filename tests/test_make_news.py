@@ -270,16 +270,46 @@ class NewsTests(unittest.TestCase):
     def test_archive_and_new_keywords(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(make_news, "ARCHIVE_DIR", Path(folder) / "archive"):
             # 기록이 하나도 없으면 비교 대상이 없다.
-            self.assertIsNone(make_news.load_previous_keywords(date(2026, 12, 22)))
+            self.assertIsNone(make_news.load_previous(date(2026, 12, 22)))
 
-            make_news.save_archive(date(2026, 12, 20), [{"keyword": "가"}], "<p>20일</p>")
-            make_news.save_archive(date(2026, 12, 21), [{"keyword": "나"}], "<p>21일</p>")
-            make_news.save_archive(date(2026, 12, 22), [{"keyword": "다"}], "<p>22일</p>")
+            make_news.save_archive(date(2026, 12, 20), [{"keyword": "가"}], {"제목20"}, "<p>20일</p>")
+            make_news.save_archive(date(2026, 12, 21), [{"keyword": "나"}], {"제목21"}, "<p>21일</p>")
+            make_news.save_archive(date(2026, 12, 22), [{"keyword": "다"}], {"제목22"}, "<p>22일</p>")
 
             # 오늘(22일) 기록은 빼고 그 전의 가장 최근 기록(21일)과 비교한다.
-            self.assertEqual(make_news.load_previous_keywords(date(2026, 12, 22)), ("2026-12-21", {"나"}))
+            self.assertEqual(make_news.load_previous(date(2026, 12, 22)), ("2026-12-21", {"나"}, {"제목21"}))
             archive = Path(folder) / "archive"
             self.assertEqual((archive / "2026-12-21.html").read_text(encoding="utf-8"), "<p>21일</p>")
             index = (archive / "index.html").read_text(encoding="utf-8")
             # 보관 목록은 최신 날짜가 위에 온다.
             self.assertLess(index.index("2026-12-22.html"), index.index("2026-12-20.html"))
+
+            # 뉴스 제목을 저장하기 전의 예전 기록은 제목 자리가 None이다(빈 집합이면 모든 뉴스가 NEW가 된다).
+            (archive / "2026-12-23.json").write_text('{"keywords": ["라"]}', encoding="utf-8")
+            self.assertEqual(make_news.load_previous(date(2026, 12, 24)), ("2026-12-23", {"라"}, None))
+
+    def test_collect_titles(self):
+        # 본 기사 제목과 묶음 속 다른 언론사 제목을 모두 담고, 묶음이 없는 긱뉴스 글도 담는다. 실패한 영역(None)은 건너뛴다.
+        news = [{"title": "가", "others": [{"title": "나"}]}]
+        posts = [{"title": "다"}]
+        self.assertEqual(make_news.collect_titles(news, None, posts), {"가", "나", "다"})
+
+    def test_is_new_by_cluster(self):
+        # 묶음 속 제목 하나만 지난 기록과 같아도 어제부터 이어지는 이야기로 본다.
+        news = {"title": "오늘 제목", "others": [{"title": "어제 제목"}, {"title": "다른 제목"}]}
+        self.assertFalse(make_news.is_new(news, {"어제 제목"}))
+        self.assertTrue(make_news.is_new(news, {"전혀 다른 제목"}))
+        # 지난 기록이 없거나 비교할 수 없으면(None) NEW를 붙이지 않는다.
+        self.assertEqual(make_news.new_badge(news, None), "")
+        self.assertIn("NEW", make_news.new_badge(news, {"전혀 다른 제목"}))
+
+    def test_render_new_badge(self):
+        # 지난 기록에 없던 뉴스에만 NEW가 붙고, 접힌 목록 안에도 붙는다.
+        news = [
+            {"title": t, "source": "s", "url": "", "outlet_count": 5, "others": [], "time": ""} for t in ("어제", "새것", "접힌새것")
+        ]
+        pattern = make_news.build_term_pattern({"x": "y"})
+        html_text = make_news.render_top_news(news, None, {}, pattern, lead=2, previous_titles={"어제"})
+        self.assertEqual(html_text.count('class="new"'), 2)
+        self.assertIn('접힌새것 <span class="new">', html_text)
+        self.assertNotIn('class="new"', make_news.render_top_news(news, None, {}, pattern))
