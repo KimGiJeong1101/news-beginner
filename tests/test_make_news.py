@@ -12,6 +12,22 @@ import make_news
 SAMPLES = Path(__file__).parent / "samples"
 
 
+def block_network(*args, **kwargs):
+    raise RuntimeError("테스트에서 실제 인터넷 호출은 금지예요. fetch_xml을 가짜로 바꿔 끼우세요.")
+
+
+# 테스트마다 fetch_xml을 바꿔 끼우는데, 하나라도 빼먹으면 실제 RSS를 부르게 된다. 여기 한 곳에서 막아 둔다
+network_guard = patch("urllib.request.urlopen", block_network)
+
+
+def setUpModule():
+    network_guard.start()
+
+
+def tearDownModule():
+    network_guard.stop()
+
+
 class NewsTests(unittest.TestCase):
     def test_longest_term(self):
         # 짧은 단어를 먼저 넣어 정렬이 빠지면 실패하게 한다.
@@ -313,3 +329,47 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(html_text.count('class="new"'), 2)
         self.assertIn('접힌새것 <span class="new">', html_text)
         self.assertNotIn('class="new"', make_news.render_top_news(news, None, {}, pattern))
+
+    def run_main(self, folder, fail_url=None):
+        """가짜 RSS로 main()을 돌린다. fail_url을 주면 그 주소만 가져오기에 실패한다. 결과 파일은 임시 폴더에 둔다."""
+        atom = """<feed xmlns="http://www.w3.org/2005/Atom">
+          <entry><title>긱뉴스 글</title><link href="https://news.hada.io/topic?id=1"/></entry></feed>"""
+
+        def fake_fetch(url):
+            if url == fail_url:
+                raise ValueError("가짜 실패")
+            if url == make_news.GEEKNEWS_URL:
+                return ET.fromstring(atom)
+            if url == make_news.TRENDS_URL:
+                return ET.parse(SAMPLES / "trends.xml")
+            return ET.parse(SAMPLES / "top_news.xml")
+
+        archive = Path(folder) / "archive"
+        output = Path(folder) / "news.html"
+        with patch("make_news.fetch_xml", fake_fetch), patch.object(make_news, "ARCHIVE_DIR", archive), \
+                patch.object(make_news, "OUTPUT_PATH", output), patch("sys.argv", ["make_news.py", "--no-open"]), \
+                patch("builtins.print"):
+            make_news.main()
+        return output.read_text(encoding="utf-8"), archive
+
+    def test_main_skips_archive_on_failure(self):
+        # 한 영역만 실패해도 나머지는 보여주고, 실패 이유를 화면에 남기며, 그날 보관은 하지 않는다.
+        with tempfile.TemporaryDirectory() as folder:
+            page, archive = self.run_main(folder, fail_url=make_news.ECONOMY_URL)
+            self.assertIn("가져오기 실패: ValueError: 가짜 실패", page)
+            # 실패하지 않은 주요 뉴스와 긱뉴스는 그대로 나온다
+            self.assertIn('<div class="must"><article class="card lead">', page)
+            self.assertIn("긱뉴스 글", page)
+            self.assertFalse(archive.exists())
+
+    def test_main_archives_when_all_succeed(self):
+        # 모든 영역이 성공하면 그날 키워드와 뉴스 제목을 보관한다.
+        with tempfile.TemporaryDirectory() as folder:
+            page, archive = self.run_main(folder)
+            self.assertNotIn("가져오기 실패", page)
+            (record_path,) = archive.glob("*.json")
+            record = json.loads(record_path.read_text(encoding="utf-8"))
+            self.assertIn("환율 변화", record["titles"])
+            self.assertIn("긱뉴스 글", record["titles"])
+            self.assertTrue(record["keywords"])
+            self.assertTrue((archive / "index.html").exists())

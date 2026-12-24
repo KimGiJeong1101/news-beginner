@@ -213,9 +213,9 @@ def render_trends(trends, error, glossary, pattern, new_keywords):
         return render_error(error)
 
     def keyword_html(trend):
-        new_badge = ' <span class="new">NEW</span>' if trend["keyword"] in new_keywords else ""
+        badge = ' <span class="new">NEW</span>' if trend["keyword"] in new_keywords else ""
         return (
-            f'<span class="keyword">{mark_terms(trend["keyword"], glossary, pattern)}{new_badge}</span>'
+            f'<span class="keyword">{mark_terms(trend["keyword"], glossary, pattern)}{badge}</span>'
             f' <span class="traffic">검색 {html.escape(trend["traffic"])}</span>'
         )
 
@@ -226,16 +226,16 @@ def render_trends(trends, error, glossary, pattern, new_keywords):
             f'<p class="title">{render_title(article["news_url"], article["news_title"], glossary, pattern)}</p>'
             f'<p class="meta">{html.escape(article["news_source"])}</p>'
         )
-        others = trend["articles"][1:]
-        if others:
+        more_articles = trend["articles"][1:]
+        if more_articles:
             # 대표 기사만 보이고 같은 키워드의 나머지 기사는 접어 둔다
             items = "".join(
-                f'<li>{render_title(other["news_url"], other["news_title"], glossary, pattern)}'
-                f' <span class="meta">{html.escape(other["news_source"])}</span></li>'
-                for other in others
+                f'<li>{render_title(more["news_url"], more["news_title"], glossary, pattern)}'
+                f' <span class="meta">{html.escape(more["news_source"])}</span></li>'
+                for more in more_articles
             )
             news_html += (
-                f'<details class="more"><summary>관련 기사 {len(others)}개 더</summary>'
+                f'<details class="more"><summary>관련 기사 {len(more_articles)}개 더</summary>'
                 f'<ul>{items}</ul></details>'
             )
     else:
