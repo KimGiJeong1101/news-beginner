@@ -439,6 +439,8 @@ def save_archive(today, trends, titles, page):
     )
     links = "\n".join(f'<li><a href="{date}.html">{date}</a></li>' for date in dates)
     (ARCHIVE_DIR / "index.html").write_text(ARCHIVE_INDEX_TEMPLATE.format(links=links), encoding="utf-8")
+    # 페이지의 이전·다음 버튼이 읽는 날짜 목록. 파일로 연 페이지는 json을 읽지 못해 <script src>로 읽는 js로 둔다
+    (ARCHIVE_DIR / "dates.js").write_text(f"var ARCHIVE_DATES = {json.dumps(dates)};\n", encoding="utf-8")
 
 
 ARCHIVE_INDEX_TEMPLATE = """<!DOCTYPE html>
@@ -499,6 +501,11 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 
   h1 {{ font-size: 1.9rem; font-weight: 800; letter-spacing: -0.03em; margin: 0; }}
   .made {{ color: var(--muted); margin: 4px 0 0; }}
+  /* 지난 날짜 넘겨 보기: 앞뒤 기록이 없으면 그쪽 버튼은 숨겨 둔다 */
+  .days {{ display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0 0; font-size: 0.9rem; }}
+  .days .today {{ font-weight: 700; padding: 6px 4px; }}
+  .days a {{ padding: 6px 14px; border-radius: 999px; background: var(--surface); box-shadow: var(--shadow); color: var(--muted); font-weight: 600; }}
+  .days a:hover {{ color: var(--text); text-decoration: none; }}
   section {{ margin-top: 36px; }}
   h2, h3 {{ display: flex; align-items: center; gap: 8px; font-size: 1.3rem; font-weight: 800; letter-spacing: -0.02em; margin: 0; }}
   h2::before, h3::before {{ content: ""; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }}
@@ -600,6 +607,9 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
 <main class="wrap">
   <h1>오늘의 쉬운 뉴스</h1>
   <p class="made">{made_at} 기준 · 이것만 보면 오늘은 끝이에요</p>
+  <nav class="days" data-date="{page_date}" data-base="{archive_base}">
+    <a class="prev" hidden></a><span class="today">{page_date}</span><a class="next" hidden></a>
+  </nav>
 
   <section id="top">
   <h2>오늘 꼭 알 것 3가지</h2>
@@ -626,6 +636,28 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   </section>
   <footer>출처: 구글 트렌드(한국), 구글 뉴스(한국판), 긱뉴스 · 어떤 기사를 보여줄지는 구글 뉴스가 고른 순서를 따라요 · 용어 풀이 {term_count}개{archive_link}</footer>
 </main>
+<script src="{archive_base}dates.js"></script>
+<script>
+  // 보관한 날짜 목록(dates.js)에서 이 페이지 바로 앞뒤 날짜를 찾아 이전·다음 버튼을 단다.
+  // 목록이 없으면(아직 보관한 적이 없거나 못 읽음) 날짜만 보이고 버튼은 숨긴 채로 둔다
+  (function () {{
+    if (typeof ARCHIVE_DATES === "undefined") return;
+    var nav = document.querySelector(".days");
+    var day = nav.dataset.date;
+    // 목록은 최신 순서라, 앞 기록은 더 이른 날짜 중 첫 번째, 뒤 기록은 더 늦은 날짜 중 마지막이다
+    var older = ARCHIVE_DATES.filter(function (d) {{ return d < day; }});
+    var newer = ARCHIVE_DATES.filter(function (d) {{ return d > day; }});
+    function link(selector, target, label) {{
+      if (!target) return;
+      var a = nav.querySelector(selector);
+      a.href = nav.dataset.base + target + ".html";
+      a.textContent = label.replace("D", target.slice(5).replace("-", "/"));
+      a.hidden = false;
+    }}
+    link(".prev", older[0], "‹ 이전 D");
+    link(".next", newer[newer.length - 1], "다음 D ›");
+  }})();
+</script>
 <script>
   // 보기를 누르면 그 문제의 보기를 모두 잠그고, 정답은 초록색·고른 오답은 빨간색으로 보여준다
   document.addEventListener("click", function (event) {{
@@ -733,6 +765,7 @@ def main():
     page_values = {
         "term_count": len(glossary),
         "made_at": now.strftime("%Y년 %m월 %d일 %H:%M"),
+        "page_date": today.isoformat(),
         "new_note": new_note,
         "news_note": news_note,
         "trends_html": render_trends(trends, trends_error, glossary, pattern, new_keywords),
@@ -753,12 +786,13 @@ def main():
         archive_message = "건너뜀 (가져오기 실패)"
     else:
         save_archive(today, trends, collect_titles(*news_lists), PAGE_TEMPLATE.format(
-            archive_link=' · <a href="index.html">지난 뉴스 보기</a>', **page_values))
+            archive_link=' · <a href="index.html">지난 뉴스 보기</a>', archive_base="", **page_values))
         archive_message = str(ARCHIVE_DIR / f"{today}.html")
 
     has_archive = (ARCHIVE_DIR / "index.html").exists()
     page = PAGE_TEMPLATE.format(
         archive_link=' · <a href="archive/index.html">지난 뉴스 보기</a>' if has_archive else "",
+        archive_base="archive/",
         **page_values,
     )
     OUTPUT_PATH.write_text(page, encoding="utf-8")

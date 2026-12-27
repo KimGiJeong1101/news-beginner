@@ -373,3 +373,20 @@ class NewsTests(unittest.TestCase):
             self.assertIn("긱뉴스 글", record["titles"])
             self.assertTrue(record["keywords"])
             self.assertTrue((archive / "index.html").exists())
+            # 오늘 페이지와 보관 페이지 모두 넘겨 보기 줄에 그 날짜를 담고, 각자 위치에서 날짜 목록을 읽는다
+            day = record_path.stem
+            self.assertIn(f'<nav class="days" data-date="{day}" data-base="archive/">', page)
+            self.assertIn('<script src="archive/dates.js"></script>', page)
+            saved = (archive / f"{day}.html").read_text(encoding="utf-8")
+            self.assertIn(f'<nav class="days" data-date="{day}" data-base="">', saved)
+            self.assertIn('<script src="dates.js"></script>', saved)
+
+    def test_archive_dates_js(self):
+        # 넘겨 보기용 날짜 목록은 보관한 날짜만, 최신 순서로 담는다(index.html 같은 파일은 빼고)
+        with tempfile.TemporaryDirectory() as folder, patch.object(make_news, "ARCHIVE_DIR", Path(folder)):
+            for day in (date(2026, 12, 22), date(2026, 12, 24), date(2026, 12, 23)):
+                make_news.save_archive(day, [{"keyword": "k"}], set(), "<p></p>")
+            text = (Path(folder) / "dates.js").read_text(encoding="utf-8")
+            prefix = "var ARCHIVE_DATES = "
+            self.assertTrue(text.startswith(prefix))
+            self.assertEqual(json.loads(text[len(prefix):].strip().rstrip(";")), ["2026-12-24", "2026-12-23", "2026-12-22"])
