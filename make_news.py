@@ -621,7 +621,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <h1>오늘의 쉬운 뉴스</h1>
   <p class="made">{made_at} 기준 · 이것만 보면 오늘은 끝이에요</p>
   <nav class="days" data-date="{page_date}" data-base="{archive_base}">
-    <a class="prev" hidden></a><span class="today">{page_date}</span><a class="next" hidden></a>
+    <a class="days-prev" hidden></a><span class="today">{page_date}</span><a class="days-next" hidden></a>{home_link}
   </nav>
 
   <section id="top">
@@ -667,8 +667,9 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
       a.textContent = label.replace("D", target.slice(5).replace("-", "/"));
       a.hidden = false;
     }}
-    link(".prev", older[0], "‹ 이전 D");
-    link(".next", newer[newer.length - 1], "다음 D ›");
+    // 퀴즈의 "다음 문제" 버튼이 .next라서, 이름이 겹치지 않게 days- 를 붙였다
+    link(".days-prev", older[0], "‹ 이전 D");
+    link(".days-next", newer[newer.length - 1], "다음 D ›");
   }})();
 </script>
 <script>
@@ -799,13 +800,16 @@ def main():
         archive_message = "건너뜀 (가져오기 실패)"
     else:
         save_archive(today, trends, collect_titles(*news_lists), PAGE_TEMPLATE.format(
-            archive_link=' · <a href="index.html">지난 뉴스 보기</a>', archive_base="", **page_values))
+            archive_link=' · <a href="index.html">지난 뉴스 보기</a>', archive_base="",
+            # 지난 날짜로 넘겨 본 뒤 오늘 페이지로 돌아오는 길. 보관 페이지에만 붙인다
+            home_link='<a class="home" href="../news.html">오늘 뉴스 →</a>', **page_values))
         archive_message = str(ARCHIVE_DIR / f"{today}.html")
 
     has_archive = (ARCHIVE_DIR / "index.html").exists()
     page = PAGE_TEMPLATE.format(
         archive_link=' · <a href="archive/index.html">지난 뉴스 보기</a>' if has_archive else "",
         archive_base="archive/",
+        home_link="",
         **page_values,
     )
     OUTPUT_PATH.write_text(page, encoding="utf-8")

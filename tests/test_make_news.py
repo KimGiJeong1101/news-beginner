@@ -415,6 +415,12 @@ class NewsTests(unittest.TestCase):
             saved = (archive / f"{day}.html").read_text(encoding="utf-8")
             self.assertIn(f'<nav class="days" data-date="{day}" data-base="">', saved)
             self.assertIn('<script src="dates.js"></script>', saved)
+            # 지난 날짜로 갔다가 돌아올 수 있게 보관 페이지에만 "오늘 뉴스" 버튼이 있다(오늘 페이지에는 필요 없다)
+            self.assertIn('<a class="home" href="../news.html">오늘 뉴스 →</a>', saved)
+            self.assertNotIn('class="home"', page)
+            # 넘겨 보기 버튼이 퀴즈의 "다음 문제"(.next)와 이름이 겹치면 퀴즈 여백·스크립트가 넘겨 보기에도 걸린다
+            self.assertIn('<a class="days-next" hidden></a>', saved)
+            self.assertNotIn('<a class="next"', saved)
 
     def test_archive_dates_js(self):
         # 넘겨 보기용 날짜 목록은 보관한 날짜만, 최신 순서로 담는다(index.html 같은 파일은 빼고)
