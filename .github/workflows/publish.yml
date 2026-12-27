@@ -1,0 +1,50 @@
+# 하루 3번 뉴스 페이지를 새로 만들어 site 브랜치에 올린다. 사이트(GitHub Pages)는 site 브랜치를 보여준다.
+# 코드는 main, 결과물(news.html, index.html, archive/)은 site에 둬서 자동 커밋이 코드 이력에 섞이지 않게 한다
+name: 뉴스 사이트 갱신
+
+on:
+  schedule:
+    # 예약 시간은 UTC 기준이다. 정각은 GitHub 실행이 몰려 늦어질 수 있어 30분으로 잡았다
+    - cron: "30 22 * * *"  # 한국 07:30 (출근 전)
+    - cron: "30 3 * * *"   # 한국 12:30 (점심)
+    - cron: "30 9 * * *"   # 한국 18:30 (퇴근)
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# 두 번이 겹쳐 돌면 site 브랜치 push가 부딪히므로 하나씩 차례로 돌린다
+concurrency:
+  group: publish-site
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: site
+          path: site
+      # NEW 비교와 넘겨 보기가 이어지도록 지난 보관본을 가져와서 실행한다
+      - name: 지난 보관본 가져오기
+        run: cp -r site/archive ./archive
+      # 표준 라이브러리만 쓰므로 서버에 깔린 python3로 바로 돈다. 영역마다 성공·실패가 기록에 찍힌다
+      - name: 뉴스 페이지 만들기
+        env:
+          PYTHONIOENCODING: utf-8
+        run: python3 make_news.py --no-open
+      # 한 영역이 실패해도 그 영역에 "가져오기 실패"가 보이는 페이지를 올린다(보관본은 make_news.py가 덮어쓰지 않는다)
+      - name: site 브랜치에 올리기
+        run: |
+          cp news.html site/news.html
+          cp news.html site/index.html
+          cp -r archive/. site/archive/
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "뉴스 갱신: $(TZ=Asia/Seoul date '+%Y-%m-%d %H:%M')"
+          git push -q origin site

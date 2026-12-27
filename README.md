@@ -52,6 +52,14 @@ Register-ScheduledTask -TaskName "news_beginner_daily" -Action $action -Trigger 
 
 - 끄려면 `Unregister-ScheduledTask -TaskName "news_beginner_daily"`를 실행합니다.
 
+## 하루 3번 자동 갱신(GitHub, 사이트 준비 중)
+
+PC를 켜 두지 않아도 GitHub 서버가 매일 07:30, 12:30, 18:30(한국 시간)에 페이지를 새로 만듭니다. 설정은 `.github/workflows/publish.yml`에 있습니다.
+
+- 결과물(`index.html`, `news.html`, `archive/`)은 `main`이 아니라 `site` 브랜치에 쌓입니다. 코드 이력에 자동 커밋이 섞이지 않게 하려는 것입니다. `site` 브랜치는 손으로 고치지 않습니다.
+- GitHub 예약 실행은 몇 분에서 수십 분 늦을 수 있습니다. 바로 갱신하려면 GitHub의 Actions 화면에서 "뉴스 사이트 갱신"을 골라 "Run workflow"를 누릅니다.
+- PC의 `archive/`와 `site` 브랜치의 `archive/`는 따로 쌓입니다. 2026-12-22 ~ 2026-12-27 보관본은 PC에서 `site` 브랜치로 한 번 옮겼습니다.
+
 ## 지난 뉴스 보관
 
 모든 영역을 가져오는 데 성공하면 `archive` 폴더에 날짜별 페이지(`2026-12-22.html`)와 그날 기록(`2026-12-22.json`, 트렌드 키워드와 뉴스 제목)이 저장됩니다.
