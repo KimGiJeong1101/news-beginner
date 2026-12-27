@@ -115,6 +115,33 @@ class NewsTests(unittest.TestCase):
         self.assertEqual(make_news.render_others([], {}, pattern, True), "")
 
     @patch("make_news.fetch_xml")
+    def test_ai_filter(self, fetch):
+        # 과학·기술 기사 중 제목에 AI 낱말이 있는 것만, 고른 뒤 정한 개수까지 담는다. 영어 단어 속 AI(AIA)는 뺀다
+        titles = ["AIA생명 실적 발표", "오픈AI 새 모델 공개", "환율 급등", "인공지능 교육 확대", "GPT 규제 논의", "LLM 경쟁"]
+        items = "".join(f"<item><title>{t}</title></item>" for t in titles)
+        fetch.return_value = ET.fromstring(f"<rss><channel>{items}</channel></rss>")
+        news = make_news.load_top_news(make_news.TECH_URL, 3, make_news.AI_PATTERN)
+        self.assertEqual([n["title"] for n in news], ["오픈AI 새 모델 공개", "인공지능 교육 확대", "GPT 규제 논의"])
+        # 묶음 정보(<li>)가 없으면 다룬 언론사 수를 0(모름)으로 둔다
+        self.assertEqual(news[0]["outlet_count"], 0)
+
+    @patch("make_news.fetch_xml")
+    def test_ai_filter_no_match_is_not_failure(self, fetch):
+        # 기사는 왔는데 AI 기사만 없는 날은 "결과 없음"이다. 기사가 아예 없으면 지금처럼 실패로 본다
+        fetch.return_value = ET.fromstring("<rss><channel><item><title>환율 급등</title></item></channel></rss>")
+        self.assertEqual(make_news.load_top_news(make_news.TECH_URL, 3, make_news.AI_PATTERN), [])
+        fetch.return_value = ET.fromstring("<rss><channel/></rss>")
+        with self.assertRaises(ValueError):
+            make_news.load_top_news(make_news.TECH_URL, 3, make_news.AI_PATTERN)
+
+    def test_render_empty_section(self):
+        # 빈 결과는 실패 문구가 아니라 "없어요" 안내로 보여준다
+        pattern = make_news.build_term_pattern({"x": "y"})
+        html_text = make_news.render_top_news([], None, {}, pattern, empty_text="오늘은 AI 기사가 없어요.")
+        self.assertIn('<p class="empty">오늘은 AI 기사가 없어요.</p>', html_text)
+        self.assertNotIn("가져오기 실패", html_text)
+
+    @patch("make_news.fetch_xml")
     def test_trends(self, fetch):
         fetch.return_value = ET.parse(SAMPLES / "trends.xml")
         first, second = make_news.load_trends()
@@ -201,6 +228,9 @@ class NewsTests(unittest.TestCase):
         html_text = make_news.render_top_news(news, None, {}, make_news.build_term_pattern({"x": "y"}))
         self.assertNotIn("5곳", html_text)
         self.assertIn("언론사 2곳이 다룸", html_text)
+        # 묶음 정보가 없는 기사(outlet_count 0, 예: 과학·기술 분야)는 몇 곳이 다뤘는지 모르므로 표시하지 않는다
+        unknown = [{"title": "c", "source": "s", "url": "", "outlet_count": 0, "others": [], "time": ""}]
+        self.assertNotIn("곳이 다룸", make_news.render_top_news(unknown, None, {}, make_news.build_term_pattern({"x": "y"})))
         self.assertNotIn("기사 보기", html_text)
 
     def test_render_trends_folds_other_articles(self):
@@ -402,6 +432,10 @@ class NewsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             page, archive = self.run_main(folder)
             self.assertNotIn("가져오기 실패", page)
+            # 세계·AI 칸도 나온다. 예시 RSS에는 AI 기사가 없어 AI 칸은 "없어요" 안내가 나온다
+            self.assertIn('id="world"', page)
+            self.assertIn('id="ai"', page)
+            self.assertIn('<p class="empty">', page)
             (record_path,) = archive.glob("*.json")
             record = json.loads(record_path.read_text(encoding="utf-8"))
             self.assertIn("환율 변화", record["titles"])

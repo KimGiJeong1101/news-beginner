@@ -28,7 +28,7 @@ AI 유료 구독 없이 쓸 수 있도록, 공개 RSS와 직접 만든 용어 �
 | 한글(화면) | 코드에서 쓰는 단어 | 메모 |
 |---|---|---|
 | 오늘 꼭 알 것(주요 뉴스) | `top_news` | 화면 CSS 쪽 이름은 `must` |
-| 경제 / 정치·사회 / IT·개발 | `economy` / `nation` / `geeknews` | 정치·사회는 구글 뉴스 "대한민국" 분야라서 `nation` |
+| 경제 / 정치·사회 / 세계 / AI / IT·개발 | `economy` / `nation` / `world` / `ai` / `geeknews` | 정치·사회는 구글 뉴스 "대한민국" 분야라서 `nation`. AI는 "과학·기술"(`TECH_URL`)에서 `AI_PATTERN`으로 고른다 |
 | 많이 찾은 것(구글 트렌드) | `trends`, `keyword` | 같은 키워드의 나머지 기사는 `more_articles` |
 | 다른 언론사 제목 | `others` | 구글 뉴스 묶음 속 다른 기사에만 쓴다 |
 | 크게 보여줄 것 / 접어 둘 것 | `lead` / `rest` | |

@@ -27,6 +27,12 @@ HT_NS = "{https://trends.google.com/trending/rss}"
 # 구글 뉴스 분야별 RSS. 순수 "정치" 분야는 없어 정치 기사가 대부분인 "대한민국" 분야를 쓴다
 ECONOMY_URL = "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=ko&gl=KR&ceid=KR:ko"
 NATION_URL = "https://news.google.com/rss/headlines/section/topic/NATION?hl=ko&gl=KR&ceid=KR:ko"
+WORLD_URL = "https://news.google.com/rss/headlines/section/topic/WORLD?hl=ko&gl=KR&ceid=KR:ko"
+# 구글 뉴스에 AI 분야는 없어, "과학·기술" 분야에서 제목에 AI 낱말이 있는 기사만 고른다.
+# 검색 RSS("AI")는 중요도가 아니라 검색어와 맞는 순서라 홍보 기사가 앞에 섞여서 쓰지 않았다(2026-12-27 비교)
+TECH_URL = "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=ko&gl=KR&ceid=KR:ko"
+# 영어 단어 속 AI(예: AIA생명)는 빼려고 AI 앞뒤에 영문자가 붙은 것은 고르지 않는다. 챗GPT는 GPT로 잡힌다
+AI_PATTERN = re.compile(r"(?<![A-Za-z])AI(?![A-Za-z])|인공지능|GPT|LLM|OpenAI|제미나이")
 # 긱뉴스: 개발·IT 소식마다 한국어 요약이 붙어 있어 AI 없이도 내용을 짧게 보여줄 수 있다
 GEEKNEWS_URL = "https://news.hada.io/rss/news"
 ATOM_NS = "{http://www.w3.org/2005/Atom}"
@@ -90,20 +96,26 @@ def load_trends():
     return trends
 
 
-def load_top_news(url=TOP_NEWS_URL, count=ITEM_COUNT):
-    """구글 뉴스 RSS를 읽는다. 주요 뉴스와 분야별(경제·대한민국) 뉴스가 같은 형식이라 함께 쓴다."""
+def load_top_news(url=TOP_NEWS_URL, count=ITEM_COUNT, title_filter=None):
+    """구글 뉴스 RSS를 읽는다. 주요 뉴스와 분야별(경제·대한민국·세계·과학기술) 뉴스가 같은 형식이라 함께 쓴다.
+    title_filter(정규식)를 주면 제목이 맞는 기사만 담는다. 이때 맞는 기사가 없으면 실패가 아니라 빈 목록이다."""
     root = fetch_xml(url)
     news_list = []
+    item_seen = False
     for item in root.iter("item"):
+        item_seen = True
         source = item.findtext("source", "")
         title = item.findtext("title", "")
         # 제목이 "기사 제목 - 언론사" 형태로 와서 끝의 언론사 이름을 뗀다
         suffix = f" - {source}"
         if source and title.endswith(suffix):
             title = title[: -len(suffix)]
-        # description에 같은 사건을 다룬 기사 목록(<li>)이 들어 있어, 그 수를 "다룬 언론사 수"로 쓴다
+        if title_filter and not title_filter.search(title):
+            continue
+        # description에 같은 사건을 다룬 기사 목록(<li>)이 들어 있어, 그 수를 "다룬 언론사 수"로 쓴다.
+        # 과학·기술 분야처럼 목록이 없는 기사는 몇 곳이 다뤘는지 모르므로 0(모름)으로 둔다
         description = item.findtext("description", "")
-        outlet_count = max(description.count("<li>"), 1)
+        outlet_count = description.count("<li>")
         # 한 언론사 제목만 보면 그 언론사의 시각만 보게 되어, 같은 묶음의 다른 언론사 제목도 담아 둔다.
         # 묶음의 첫 기사는 보통 이 기사 자신이라 제목이 같은 것은 뺀다
         others = [
@@ -123,7 +135,8 @@ def load_top_news(url=TOP_NEWS_URL, count=ITEM_COUNT):
         })
         if len(news_list) == count:
             break
-    if not news_list:
+    # 항목이 하나도 없으면 RSS 형식이 바뀐 것으로 보고 실패로 둔다. 골라낸 결과만 0개인 것은 "결과 없음"이다
+    if not item_seen:
         raise ValueError("RSS에 항목이 없습니다. 형식이 바뀌었을 수 있습니다.")
     return news_list
 
@@ -288,17 +301,21 @@ def render_others(others, glossary, pattern, open_list):
     )
 
 
-def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_others=True, previous_titles=None):
+def render_top_news(news_list, error, glossary, pattern, lead=MUST_COUNT, open_others=True, previous_titles=None,
+                    empty_text="오늘은 보여줄 기사가 없어요."):
     """앞의 lead개는 크게, 단어 풀이와 다른 언론사 제목까지 보여주고 나머지는 접어 둔다.
-    previous_titles(지난 기록의 제목)가 있으면 지난 기록에 없던 뉴스에 NEW를 붙인다."""
+    previous_titles(지난 기록의 제목)가 있으면 지난 기록에 없던 뉴스에 NEW를 붙인다.
+    기사를 골라 담는 영역(AI)은 결과가 0개일 수 있어, 그때는 실패와 다른 empty_text를 보여준다."""
     if error:
         return render_error(error)
+    if not news_list:
+        return f'<p class="empty">{html.escape(empty_text)}</p>'
     cards = []
     for rank, news in enumerate(news_list[:lead], 1):
         meta = [html.escape(news["source"])]
         # 구글은 묶음 기사를 최대 5개까지만 줘서 5곳이면 정확한 수를 모르고, 거의 모든 기사가 5곳이라
         # 늘 같은 문구만 반복된다. 그래서 5곳보다 적을 때만 수를 보여준다
-        if news["outlet_count"] < 5:
+        if 0 < news["outlet_count"] < 5:
             meta.append(f'언론사 {news["outlet_count"]}곳이 다룸')
         if news["time"]:
             meta.append(html.escape(news["time"]))
@@ -503,6 +520,8 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   #economy {{ --accent: #0b8a5f; --tint: #e3f6ee; }}
   #nation {{ --accent: #6e48e6; --tint: #efeaff; }}
   #it {{ --accent: #d9600b; --tint: #fff0e4; }}
+  #world {{ --accent: #0b7f9c; --tint: #e1f4f8; }}
+  #ai {{ --accent: #c2367a; --tint: #fde8f1; }}
   #trends {{ --accent: #4e5968; --tint: #eceff2; }}
   #quiz {{ --accent: #b7791f; --tint: #fff4d6; }}
 
@@ -533,6 +552,7 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .term {{ border-bottom: 2px dotted var(--accent); cursor: pointer; }}
   .def {{ margin: 10px 0 0; padding: 10px 12px; background: var(--tint); border-radius: 12px; font-size: 0.9rem; }}
   .error {{ background: #fff0f0; color: #c62f2f; padding: 14px 18px; border-radius: 18px; margin: 0; }}
+  .empty {{ background: var(--surface); color: var(--muted); padding: 14px 18px; border-radius: 18px; margin: 0; }}
   .new {{ font-size: 0.68rem; font-weight: 700; color: #fff; background: #f04452; border-radius: 6px; padding: 1px 5px; margin-left: 4px; vertical-align: middle; }}
 
   /* 제목에 나온 단어 풀이: 누르지 않아도 카드 밑에 펼쳐져 있다 */
@@ -571,10 +591,13 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   .more ul {{ margin: 4px 0 0; padding-left: 18px; font-size: 0.9rem; }}
   .more li {{ margin: 4px 0; }}
 
-  /* 분야별 1위: 넓은 화면은 2칸, 좁은 화면은 한 줄 */
+  /* 분야별 1위(6칸): 넓은 화면은 3칸, 중간은 2칸, 좁은 화면은 한 줄 */
   .fields {{ display: grid; gap: 16px; }}
   @media (min-width: 760px) {{
     .fields {{ grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }}
+  }}
+  @media (min-width: 960px) {{
+    .fields {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
   }}
   .field {{ margin: 0; }}
   .field h3 {{ font-size: 1.1rem; }}
@@ -606,6 +629,8 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
     #economy {{ --accent: #4fd1a1; --tint: #15322a; }}
     #nation {{ --accent: #a993ff; --tint: #29224a; }}
     #it {{ --accent: #ffa260; --tint: #3a2616; }}
+    #world {{ --accent: #5cc8e6; --tint: #12313a; }}
+    #ai {{ --accent: #ff8cc0; --tint: #3d1a2b; }}
     #trends {{ --accent: #b5bec9; --tint: #2a2f36; }}
     #quiz {{ --accent: #f2c14e; --tint: #3a3015; }}
     .must .lead:first-child {{ background: linear-gradient(135deg, #2a6fd6, #1a4ea3); }}
@@ -637,6 +662,8 @@ PAGE_TEMPLATE = """<!DOCTYPE html>
   <div class="fields">
     <div class="field" id="economy"><h3>경제</h3><p class="guide">돈·물가·주식·부동산처럼 지갑과 이어지는 뉴스</p>{economy_html}</div>
     <div class="field" id="nation"><h3>정치·사회</h3><p class="guide">국회·정부·법원 소식이 대부분이에요</p>{nation_html}</div>
+    <div class="field" id="world"><h3>세계</h3><p class="guide">전쟁·외교·다른 나라 정책처럼 우리에게도 영향이 오는 해외 소식</p>{world_html}</div>
+    <div class="field" id="ai"><h3>AI</h3><p class="guide">구글 뉴스 과학·기술 분야에서 AI 이야기만 골랐어요</p>{ai_html}</div>
     <div class="field" id="it"><h3>IT·개발</h3><p class="guide">긱뉴스 최신 글과 요약</p>{geeknews_html}</div>
     <div class="field" id="trends"><h3>많이 찾은 것</h3><p class="guide">구글 검색이 갑자기 늘어난 키워드. 가볍게 보면 돼요</p>{new_note}{trends_html}</div>
   </div>
@@ -745,6 +772,8 @@ def main():
     top_news, top_news_error = load_section(load_top_news)
     economy, economy_error = load_section(lambda: load_top_news(ECONOMY_URL, SECTION_COUNT))
     nation, nation_error = load_section(lambda: load_top_news(NATION_URL, SECTION_COUNT))
+    world, world_error = load_section(lambda: load_top_news(WORLD_URL, SECTION_COUNT))
+    ai, ai_error = load_section(lambda: load_top_news(TECH_URL, SECTION_COUNT, AI_PATTERN))
     geeknews, geeknews_error = load_section(load_geeknews)
     previous, previous_error = load_section(lambda: load_previous(today))
 
@@ -772,7 +801,7 @@ def main():
                     f'NEW는 지난 기록에 없던 뉴스예요.</p>'
                 )
 
-    news_lists = (top_news, economy, nation, geeknews)
+    news_lists = (top_news, economy, nation, world, ai, geeknews)
     today_terms = find_terms(collect_texts(trends, *news_lists), pattern)
     # 같은 날은 몇 번을 실행해도 같은 퀴즈가 나오도록 날짜로 무작위 순서를 고정한다
     questions = pick_quiz(today_terms, glossary, random.Random(today.isoformat()))
@@ -790,12 +819,19 @@ def main():
         "nation_html": render_top_news(
             nation, nation_error, glossary, pattern, lead=1, open_others=False, previous_titles=previous_titles
         ),
+        "world_html": render_top_news(
+            world, world_error, glossary, pattern, lead=1, open_others=False, previous_titles=previous_titles
+        ),
+        "ai_html": render_top_news(
+            ai, ai_error, glossary, pattern, lead=1, open_others=False, previous_titles=previous_titles,
+            empty_text="오늘 구글 과학·기술 뉴스에는 AI 기사가 없어요.",
+        ),
         "geeknews_html": render_geeknews(geeknews, geeknews_error, glossary, pattern, previous_titles=previous_titles),
         "quiz_html": render_quiz(questions),
     }
 
     # 실패한 결과로 그날 보관본과 키워드 기록을 덮어쓰지 않도록, 모든 영역이 성공했을 때만 보관한다
-    errors = [trends_error, top_news_error, economy_error, nation_error, geeknews_error]
+    errors = [trends_error, top_news_error, economy_error, nation_error, world_error, ai_error, geeknews_error]
     if any(errors):
         archive_message = "건너뜀 (가져오기 실패)"
     else:
@@ -818,6 +854,8 @@ def main():
     print(f"주요 뉴스: {'실패 - ' + top_news_error if top_news_error else f'{len(top_news)}개'}")
     print(f"경제: {'실패 - ' + economy_error if economy_error else f'{len(economy)}개'}")
     print(f"정치·사회: {'실패 - ' + nation_error if nation_error else f'{len(nation)}개'}")
+    print(f"세계: {'실패 - ' + world_error if world_error else f'{len(world)}개'}")
+    print(f"AI: {'실패 - ' + ai_error if ai_error else f'{len(ai)}개'}")
     print(f"IT·개발: {'실패 - ' + geeknews_error if geeknews_error else f'{len(geeknews)}개'}")
     print(f"NEW 키워드: {len(new_keywords)}개" + (f" (지난 기록 읽기 실패 - {previous_error})" if previous_error else ""))
     print(f"저장: {OUTPUT_PATH}")
