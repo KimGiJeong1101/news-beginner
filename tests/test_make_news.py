@@ -430,7 +430,7 @@ class NewsTests(unittest.TestCase):
             self.assertFalse(archive.exists())
 
     def test_main_keeps_page_when_everything_fails(self):
-        # 모두 실패하면 먼저 만든 페이지를 두고 실패(코드 1)로 끝난다. 그래야 GitHub 실행도 실패로 표시된다.
+        # 모두 실패하면 먼저 만든 페이지를 두고 실패(코드 1)로 끝난다. 그래야 run.bat 창이 멈춰 이유를 볼 수 있다.
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "news.html"
             output.write_text("먼저 만든 페이지", encoding="utf-8")
