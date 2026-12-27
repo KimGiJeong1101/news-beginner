@@ -5,6 +5,8 @@ import html
 import json
 import random
 import re
+import time
+import urllib.error
 import urllib.request
 import webbrowser
 import xml.etree.ElementTree as ET
@@ -35,13 +37,24 @@ SECTION_COUNT = 3
 MUST_COUNT = 3
 SUMMARY_LINES = 2
 KST = timezone(timedelta(hours=9))
+# 구글은 짧은 시간에 여러 번 받으면 429(요청이 너무 많음)로 거절하는데, 잠시 뒤에는 대개 받아진다
+# (2026-12-27 GitHub 서버 시험 2번 중 1번이 429였고, 12분 뒤에는 성공). 그래서 30초씩 쉬며 2번 더 받는다
+RETRY_COUNT = 2
+RETRY_WAIT_SECONDS = 30
 
 
 def fetch_xml(url):
     # 기본 User-Agent로 요청하면 거절하는 경우가 있어 일반 브라우저 값으로 보낸다
     request = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(request, timeout=15) as response:
-        return ET.fromstring(response.read())
+    for attempt in range(RETRY_COUNT + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=15) as response:
+                return ET.fromstring(response.read())
+        except urllib.error.HTTPError as error:
+            # 429만 기다리면 풀린다. 404 같은 다른 오류는 기다려도 그대로라 바로 실패로 넘긴다
+            if error.code != 429 or attempt == RETRY_COUNT:
+                raise
+            time.sleep(RETRY_WAIT_SECONDS)
 
 
 def to_kst_text(pub_date):

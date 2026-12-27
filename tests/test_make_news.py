@@ -1,7 +1,9 @@
+import io
 import json
 import random
 import tempfile
 import unittest
+import urllib.error
 import xml.etree.ElementTree as ET
 from datetime import date
 from pathlib import Path
@@ -26,6 +28,39 @@ def setUpModule():
 
 def tearDownModule():
     network_guard.stop()
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://e.org/rss", code, "오류", None, None)
+
+
+class FetchRetryTests(unittest.TestCase):
+    """구글은 짧은 시간에 여러 번 받으면 429로 거절해서, 429일 때만 쉬었다가 다시 받는다."""
+
+    def fetch(self, *responses):
+        # 성공 응답은 바이트(io.BytesIO는 with 문에 쓸 수 있다), 실패는 HTTPError로 준다
+        effects = [io.BytesIO(r) if isinstance(r, bytes) else r for r in responses]
+        with patch("urllib.request.urlopen", side_effect=effects), patch("make_news.time.sleep") as sleep:
+            try:
+                return make_news.fetch_xml("https://e.org/rss"), sleep.call_count
+            except urllib.error.HTTPError as error:
+                return error, sleep.call_count
+
+    def test_retry_after_429(self):
+        root, waits = self.fetch(http_error(429), http_error(429), b"<rss><channel/></rss>")
+        self.assertEqual(root.tag, "rss")
+        self.assertEqual(waits, 2)
+
+    def test_give_up_after_three_429(self):
+        error, waits = self.fetch(http_error(429), http_error(429), http_error(429))
+        self.assertEqual(error.code, 429)
+        self.assertEqual(waits, 2)
+
+    def test_no_retry_on_other_errors(self):
+        # 404 같은 오류는 기다려도 그대로라 바로 실패로 넘긴다
+        error, waits = self.fetch(http_error(404))
+        self.assertEqual(error.code, 404)
+        self.assertEqual(waits, 0)
 
 
 class NewsTests(unittest.TestCase):
