@@ -1,5 +1,7 @@
 # 오늘의 쉬운 뉴스
 
+사이트: https://the-factman.github.io/news-beginner/
+
 뉴스에 관심이 없어도 "오늘 이것만 알면 된다" 싶은 것을 한 화면에서 보는 도구입니다.
 실행하면 브라우저에 아래 내용이 둥근 카드로 열립니다. 양을 줄여서, 위쪽 "꼭 알 것 3가지"만 봐도 오늘 큰 뉴스는 알 수 있게 했습니다.
 
@@ -45,7 +47,7 @@ python make_news.py
 - 작업 스케줄러 설정은 PC마다 따로라서, 다른 PC에서는 다시 등록해야 합니다. PowerShell에서 아래를 실행하세요(폴더 경로는 그 PC에 맞게 바꿉니다).
 
 ```powershell
-$action  = New-ScheduledTaskAction -Execute "cmd.exe" -Argument '/c "C:\Users\KJ_KIM\Desktop\news_beginner\run.bat"'
+$action  = New-ScheduledTaskAction -Execute "cmd.exe" -Argument '/c "C:\내폴더\news_beginner\run.bat"'
 $trigger = New-ScheduledTaskTrigger -Daily -At 8:00
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 10)
 Register-ScheduledTask -TaskName "news_beginner_daily" -Action $action -Trigger $trigger -Settings $settings -Description "오늘의 쉬운 뉴스 매일 아침 자동 실행"
@@ -53,7 +55,7 @@ Register-ScheduledTask -TaskName "news_beginner_daily" -Action $action -Trigger 
 
 - 끄려면 `Unregister-ScheduledTask -TaskName "news_beginner_daily"`를 실행합니다.
 
-## 하루 3번 자동 갱신(GitHub, 사이트 준비 중)
+## 하루 3번 자동 갱신(GitHub Pages 사이트)
 
 PC를 켜 두지 않아도 GitHub 서버가 매일 07:30, 12:30, 18:30(한국 시간)에 페이지를 새로 만듭니다. 설정은 `.github/workflows/publish.yml`에 있습니다.
 
