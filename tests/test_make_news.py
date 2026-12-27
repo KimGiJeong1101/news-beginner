@@ -429,6 +429,21 @@ class NewsTests(unittest.TestCase):
             self.assertIn("긱뉴스 글", page)
             self.assertFalse(archive.exists())
 
+    def test_main_keeps_page_when_everything_fails(self):
+        # 모두 실패하면 먼저 만든 페이지를 두고 실패(코드 1)로 끝난다. 그래야 GitHub 실행도 실패로 표시된다.
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "news.html"
+            output.write_text("먼저 만든 페이지", encoding="utf-8")
+            with patch("make_news.fetch_xml", side_effect=ValueError("가짜 실패")), \
+                    patch.object(make_news, "ARCHIVE_DIR", Path(folder) / "archive"), \
+                    patch.object(make_news, "OUTPUT_PATH", output), \
+                    patch("sys.argv", ["make_news.py", "--no-open"]), patch("builtins.print"):
+                with self.assertRaises(SystemExit) as stopped:
+                    make_news.main()
+            # 글자를 넣어 끝내면 그 글자가 화면에 나오고 종료 코드는 1이 된다
+            self.assertIn("ValueError: 가짜 실패", stopped.exception.code)
+            self.assertEqual(output.read_text(encoding="utf-8"), "먼저 만든 페이지")
+
     def test_main_archives_when_all_succeed(self):
         # 모든 영역이 성공하면 그날 키워드와 뉴스 제목을 보관한다.
         with tempfile.TemporaryDirectory() as folder:

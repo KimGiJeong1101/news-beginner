@@ -28,6 +28,9 @@ jobs:
         with:
           ref: site
           path: site
+      # 테스트가 실패하면 여기서 멈춰, 잘못된 코드로 만든 페이지가 사이트에 올라가지 않는다
+      - name: 테스트
+        run: python3 -m unittest discover tests
       # NEW 비교와 넘겨 보기가 이어지도록 지난 보관본을 가져와서 실행한다
       - name: 지난 보관본 가져오기
         run: cp -r site/archive ./archive

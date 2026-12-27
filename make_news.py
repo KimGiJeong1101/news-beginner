@@ -5,6 +5,7 @@ import html
 import json
 import random
 import re
+import sys
 import time
 import urllib.error
 import urllib.request
@@ -779,6 +780,11 @@ def main():
     world, world_error = load_section(lambda: load_top_news(WORLD_URL, SECTION_COUNT))
     ai, ai_error = load_section(lambda: load_top_news(TECH_URL, SECTION_COUNT, AI_PATTERN))
     geeknews, geeknews_error = load_section(load_geeknews)
+    errors = [trends_error, top_news_error, economy_error, nation_error, world_error, ai_error, geeknews_error]
+    if all(errors):
+        # 보여줄 뉴스가 하나도 없으면 먼저 만든 페이지를 오류 문구로 덮어쓰지 않고 실패로 끝낸다
+        reasons = "\n".join(dict.fromkeys(errors))
+        sys.exit(f"모든 영역을 가져오지 못해 페이지를 새로 만들지 않았습니다.\n{reasons}")
     previous, previous_error = load_section(lambda: load_previous(today))
 
     new_keywords = set()
@@ -835,7 +841,6 @@ def main():
     }
 
     # 실패한 결과로 그날 보관본과 키워드 기록을 덮어쓰지 않도록, 모든 영역이 성공했을 때만 보관한다
-    errors = [trends_error, top_news_error, economy_error, nation_error, world_error, ai_error, geeknews_error]
     if any(errors):
         archive_message = "건너뜀 (가져오기 실패)"
     else:
