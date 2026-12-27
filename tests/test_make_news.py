@@ -282,6 +282,8 @@ class NewsTests(unittest.TestCase):
         self.assertIn('href="http://e.org/a"', make_news.render_link("http://e.org/a", "보기"))
         self.assertEqual(make_news.render_link("javascript:alert(1)", "보기"), "")
         self.assertEqual(make_news.render_link("", "보기"), "")
+        # 읽을 수 없게 깨진 주소 하나 때문에 페이지 전체가 안 만들어지면 안 된다
+        self.assertEqual(make_news.render_link("http://[깨진주소", "보기"), "")
 
     def test_find_terms(self):
         glossary = {"금리": "a", "환율": "b", "기준금리": "c"}

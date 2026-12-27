@@ -201,7 +201,11 @@ def mark_terms(text, glossary, pattern):
 
 def render_link(url, label):
     # RSS에 javascript: 같은 주소가 섞여 들어와도 누를 수 있는 링크가 되지 않게 웹 주소만 허용한다
-    if urlparse(url).scheme not in ("http", "https"):
+    try:
+        scheme = urlparse(url).scheme
+    except ValueError:  # "http://["처럼 깨진 주소
+        return ""
+    if scheme not in ("http", "https"):
         return ""
     return f'<a href="{html.escape(url)}" target="_blank" rel="noopener">{label}</a>'
 
