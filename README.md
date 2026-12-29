@@ -21,6 +21,19 @@ AI나 유료 서비스는 쓰지 않습니다.
 - 파이썬 3 (추가 패키지 설치는 필요 없습니다)
 - 인터넷 연결
 
+## 처음 받는 사람을 위한 준비
+
+1. 프로젝트 받기
+   - GitHub 저장소(https://github.com/The-FactMan/news-beginner)에서 초록색 Code 버튼 → Download ZIP을 눌러 받고 압축을 풉니다.
+   - git을 쓴다면 `git clone https://github.com/The-FactMan/news-beginner.git`으로 받아도 됩니다.
+2. 파이썬 3 설치
+   - https://www.python.org/downloads/ 에서 받아 설치합니다.
+   - 설치 첫 화면에서 "Add python.exe to PATH"를 꼭 체크합니다. 빠뜨리면 `run.bat`이 `python` 명령을 찾지 못해 실행되지 않습니다.
+   - 설치가 됐는지는 명령 프롬프트에서 `python --version`을 실행해 버전이 나오는지로 확인합니다.
+3. 아래 "실행 방법"대로 실행합니다.
+
+`run.bat`과 아래 자동 실행 방법은 윈도우용입니다. 맥이나 리눅스에서는 이 폴더에서 `python3 make_news.py`로 실행하면 될 것으로 보지만, 직접 돌려 보지는 않았습니다(확인 안 됨).
+
 ## 실행 방법
 
 가장 쉬운 방법은 이 폴더의 `run.bat`을 더블클릭하는 것입니다. 바탕화면에 바로가기를 만들어 두면 편합니다.
